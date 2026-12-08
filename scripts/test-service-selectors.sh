@@ -29,7 +29,7 @@ jq -e '[.[].tag] | length == (unique | length)' "$fixture/outbounds" >/dev/null
 jq -e '
   [.[] | select(.type == "urltest")] as $auto
   | ($auto | map(.tag) | sort) == ["ai-chatgpt-auto", "ai-claude-auto", "ai-gemini-auto", "ai-grok-auto", "proxy-auto"]
-    and all($auto[]; .lazy_start == true and .idle_timeout == "10m"
+    and all($auto[]; .lazy_start == true and .interval == "10m" and .idle_timeout == "10m"
       and .interrupt_exist_connections == false and .outbounds == ["US-test"])
     and all(.[] | select(.tag == "proxy" or .tag == "ai-chatgpt"
       or .tag == "ai-claude" or .tag == "ai-gemini" or .tag == "ai-grok");
@@ -48,13 +48,23 @@ printf 'Service selectors: node choices, reserved collisions, defaults and prese
 jq -n --slurpfile out "$fixture/outbounds" '{inbounds:[{type:"mixed",listen:"127.0.0.1",listen_port:7892}],outbounds:$out[0],route:{rules:[]}}' >"$fixture/config.json"
 # Sanitization upgrades only maintained groups, including an older converter
 # result. Preserve a custom URLTest and its operator-selected timing fields.
-jq '.outbounds |= (map(if .type == "urltest" then del(.lazy_start) else . end)
+jq '.outbounds |= (map(if .type == "urltest" then
+    (if .tag == "proxy-auto" then .interval = "3m" else . end) | del(.lazy_start)
+    else . end)
   + [{type:"urltest",tag:"custom-auto",outbounds:["US-test"],
       url:"https://custom.fixture.invalid/204",interval:"17m",tolerance:81,
       idle_timeout:"23m",lazy_start:false,interrupt_exist_connections:true}])' \
   "$fixture/config.json" >"$fixture/legacy-auto.json"
 jq '.outbounds[] | select(.tag == "custom-auto")' "$fixture/legacy-auto.json" >"$fixture/custom-before.json"
 cp "$fixture/legacy-auto.json" "$fixture/config.json"
+# An intact old cache remains ready with no subscription source or network.
+MAGICNET_SUB_CONFIG_FILE="$fixture/config.json" magicnet_singbox_config_has_nodes
+jq '(.outbounds[] | select(.tag == "proxy-auto")).interval = "invalid"' \
+  "$fixture/config.json" >"$fixture/invalid-interval.json"
+if MAGICNET_SUB_CONFIG_FILE="$fixture/invalid-interval.json" magicnet_singbox_config_has_nodes; then
+    printf 'invalid cached interval unexpectedly passed readiness\n' >&2
+    exit 1
+fi
 # Runtime selector choices are persisted separately from generated defaults.
 # Their bytes and every still-valid choice must survive normalization.
 selections="$MODDIR/.config/magicnet/selector-selections.json"
@@ -67,7 +77,9 @@ cmp "$fixture/selections-before.json" "$selections"
 jq -e --slurpfile selections "$selections" '
   .outbounds as $groups
   | [$groups[] | select(.type == "urltest" and .tag != "custom-auto")] as $auto
-  | ($auto | length) == 5 and all($auto[]; .lazy_start == true)
+  | ($auto | length) == 5 and all($auto[]; .lazy_start == true
+      and .interval == "10m" and .idle_timeout == "10m"
+      and .interrupt_exist_connections == false)
     and all($selections[0] | to_entries[];
       . as $saved | any($groups[]; .tag == $saved.key
         and ((.outbounds // []) | index($saved.value)) != null))

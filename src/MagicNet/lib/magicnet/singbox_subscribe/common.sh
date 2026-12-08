@@ -32,7 +32,7 @@ magicnet_singbox_tag_is_reserved() {
 magicnet_singbox_ai_selectors_canonical() (
     _ai_config="$1"
     _ai_expected_proxy_url="${2:-https://www.gstatic.com/generate_204}"
-    _ai_expected_proxy_interval="${3:-3m}"
+    _ai_expected_proxy_interval="${3:-10m}"
     _ai_jq="$(command -v jq 2>/dev/null || true)"
     [ -n "$_ai_jq" ] || return 1
     _ai_lib="$(magicnet_jq_ai_tags_lib)"

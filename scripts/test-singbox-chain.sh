@@ -65,7 +65,7 @@ jq -e '
   and ([.outbounds[].tag] | index("chain-exit")) != null
   and ([.outbounds[].tag] | index("chain-auto")) != null
   and (any(.outbounds[]; .tag == "chain-auto" and .lazy_start == true
-      and .interval == "3m" and .idle_timeout == "10m"
+      and .interval == "10m" and .idle_timeout == "10m"
       and .interrupt_exist_connections == false))
   and ([.outbounds[].tag] | index("magicnet-chain-exit::node-us")) != null
   and (any(.outbounds[]; .tag == "proxy" and .default == "chain"))

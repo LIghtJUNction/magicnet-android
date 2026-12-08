@@ -328,7 +328,7 @@ magicnet_singbox_build_outbounds_file_with_jq() (
       | ([ $nodes[] | .tag ]) as $tags
       | ($tags | prioritize_ai_tags) as $ai_tags
       | (if ($tags | length) > 0
-          then [urltest("proxy-auto"; "https://www.gstatic.com/generate_204"; "3m"; $tags)]
+          then [urltest("proxy-auto"; "https://www.gstatic.com/generate_204"; "10m"; $tags)]
           else []
         end) + [
           proxy_selector($tags),
@@ -562,7 +562,7 @@ magicnet_singbox_sanitize_generated_config() {
         | .items;
       def proxy_urltest($tags):
         {"type": "urltest", "tag": "proxy-auto", "outbounds": $tags,
-         "url": "https://www.gstatic.com/generate_204", "interval": "3m", "tolerance": 30,
+         "url": "https://www.gstatic.com/generate_204", "interval": "10m", "tolerance": 30,
          "idle_timeout": "10m", "interrupt_exist_connections": false, "lazy_start": true};
       def proxy_selector($tags):
         if ($tags | length) > 0

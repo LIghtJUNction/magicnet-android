@@ -86,7 +86,7 @@ jq -e '
       tag: "proxy-auto",
       outbounds: $node_tags,
       url: "https://www.gstatic.com/generate_204",
-      interval: "3m",
+      interval: "10m",
       tolerance: 30,
       idle_timeout: "10m",
       lazy_start: true,
@@ -525,7 +525,7 @@ jq -e '
   | (.outbounds | INDEX(.tag)) as $by_tag
   | ([.outbounds[] | select(.tag == "proxy-auto")] == [{
       type: "urltest", tag: "proxy-auto", outbounds: $node_tags,
-      url: "https://www.gstatic.com/generate_204", interval: "3m", tolerance: 30,
+      url: "https://www.gstatic.com/generate_204", interval: "10m", tolerance: 30,
       idle_timeout: "10m", lazy_start: true, interrupt_exist_connections: false
     }])
     and ($by_tag.proxy == {
@@ -539,7 +539,7 @@ magicnet_singbox_sanitize_generated_config "$tmp_dir/repaired-legacy-proxy-auto.
 jq -e '
   (.outbounds | INDEX(.tag)) as $by_tag
   | $by_tag["proxy-auto"].url == "https://www.gstatic.com/generate_204"
-    and $by_tag["proxy-auto"].interval == "3m"
+    and $by_tag["proxy-auto"].interval == "10m"
     and (["ai-chatgpt-auto", "ai-gemini-auto", "ai-grok-auto", "ai-claude-auto"]
       | all(. as $tag | $by_tag[$tag].interval == "10m"))
 ' "$tmp_dir/repaired-legacy-proxy-auto.json" >/dev/null ||

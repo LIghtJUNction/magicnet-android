@@ -149,7 +149,7 @@ magicnet_singbox_chain_apply() {
                {"type":"selector", "tag":"chain-exit",
                 "outbounds":($chain_exit_tags + ["block"]), "default":$chain_exit_tags[0]},
                {"type":"urltest", "tag":"chain-auto", "outbounds":$chain_exit_tags,
-                "url":"https://www.gstatic.com/generate_204", "interval":"3m",
+                "url":"https://www.gstatic.com/generate_204", "interval":"10m",
                 "tolerance":30, "idle_timeout":"10m",
                 "interrupt_exist_connections":false, "lazy_start":true},
                {"type":"selector", "tag":"chain",

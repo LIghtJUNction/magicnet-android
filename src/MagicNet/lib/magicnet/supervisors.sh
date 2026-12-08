@@ -443,7 +443,8 @@ magicnet_fswatch_name() {
 }
 
 magicnet_fswatch_interval() {
-    printf '%s\n' "${MAGICNET_FSWATCH_INTERVAL:-15}"
+    # Poll file edits once per minute; explicit apply stays immediate.
+    printf '%s\n' "${MAGICNET_FSWATCH_INTERVAL:-60}"
 }
 
 magicnet_fswatch_path() {

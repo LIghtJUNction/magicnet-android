@@ -32,7 +32,13 @@ magicnet_singbox_config_has_nodes() {
       .type == "vless" or .type == "hysteria2" or .type == "trojan"
       or .type == "vmess" or .type == "shadowsocks" or .type == "wireguard"
       or .type == "tuic" or .type == "anytls" or .type == "socks")' "$_config" >/dev/null 2>&1 &&
-        magicnet_singbox_ai_selectors_canonical "$_config"
+        {
+            # A validated previous-generation cache must remain usable offline.
+            # Subscription regeneration upgrades the maintained test interval.
+            magicnet_singbox_ai_selectors_canonical "$_config" ||
+                magicnet_singbox_ai_selectors_canonical "$_config" \
+                    "https://www.gstatic.com/generate_204" "3m"
+        }
     _rc=$?
     unset _config _node_jq
     return "$_rc"
