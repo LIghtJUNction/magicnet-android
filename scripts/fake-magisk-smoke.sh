@@ -1265,7 +1265,7 @@ fi
     | (if ($node_tags | length) > 0 then
         $proxy_auto == [{
           type: "urltest", tag: "proxy-auto", outbounds: $node_tags,
-          url: "https://www.gstatic.com/generate_204", interval: "3m", tolerance: 30,
+          url: "https://www.gstatic.com/generate_204", interval: "10m", tolerance: 30,
           idle_timeout: "10m", lazy_start: true, interrupt_exist_connections: false
         }]
           and $by_tag.proxy.type == "selector"
