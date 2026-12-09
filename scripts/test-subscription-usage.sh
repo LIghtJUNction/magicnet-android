@@ -40,6 +40,21 @@ parse 'HTTP/2 200\r\nSubscription-Userinfo: total=999' |
   printf '\r\n\r\n'
 } | magicnet_singbox_parse_subscription_usage | jq -e '.total_bytes == null' >/dev/null
 
+# Check the original Location before curl can strip userinfo from redirect_url.
+for location in \
+  'https://user:SECRET@alpha.example.invalid/sub' \
+  '//user:SECRET@alpha.example.invalid/sub' \
+  'HTTPS://user@alpha.example.invalid/sub'; do
+  if parse "HTTP/2 302\r\nLocation: $location\r\n\r\n" >"$tmp/rejected-usage.json"; then
+    printf '%s\n' 'userinfo redirect was accepted' >&2
+    exit 1
+  fi
+  assert_private_fields_absent "$tmp/rejected-usage.json"
+done
+# An @ in the path/query is unrelated to URL authority credentials.
+parse 'HTTP/2 302\r\nLocation: https://alpha.example.invalid/@profile?email=a@b\r\n\r\n' |
+  jq -e '.total_bytes == null' >/dev/null
+
 url='https://alpha.example.invalid/sub?token=SECRET'
 other='https://beta.example.invalid/sub?token=OTHER_SECRET'
 fingerprint=$(magicnet_singbox_subscription_fingerprint "$url")

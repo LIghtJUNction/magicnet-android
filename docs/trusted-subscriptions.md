@@ -68,3 +68,13 @@ WebUI 允许填写 HTTP URL，由设备后端根据已保存的信任清单作�
 内部 `sub check-source <scheme> <host> <port>` 检查来源授权，成功不输出内容；`sub resolve-source <scheme> <host> <port> <origin-scheme> <origin-host> <origin-port>` 还检查下载链和全部解析地址，成功每行输出 `IP|direct` 或 `IP|socks5://127.0.0.1:port`，只供私密下载执行器使用。这些入口只接收 authority 字段，不接收含 token 的完整 URL。旧 `sub resolve-host <host> <port>` 继续只校验公网地址。
 
 信任清单、原始订阅 URL 和响应正文不进入公共状态或诊断。`sub.status` 的来源计数、阶段和结果仍沿用现有字段，机器接口不会为配置授权新增隐式写入。
+
+## 公网订阅的 DNS 引导
+
+没有信任例外时，公网 HTTPS 订阅会先尝试系统 DNS。系统解析最多占用三秒；失败、超时或返回私网、fake-IP 等不可用地址时，下载器使用 AliDNS 的 HTTPS 解析接口继续查询。解析服务的连接地址固定为现有 DNS 引导地址，HTTPS 主机名和证书仍验证为 `dns.alidns.com`，因此这一步不依赖被透明代理捕获的 netd DNS。IPv6 优先策略可使用现有 IPv6 引导地址。
+
+解析请求仅包含订阅的主机名和 A/AAAA 类型。两个回答合并后必须全部通过公网地址检查，才会交给 curl 固定连接；重定向会重新检查。DNS 查询和下载共享原有时间预算，证书错误不会降级。解析服务不接收订阅路径、查询参数、Token 或正文。
+
+明确配置的 NAS、局域网与 Tailnet 信任来源继续使用原有解析和授权路径。执行 `sub trust clear` 后，安全读取验证通过的空清单恢复默认公网引导行为；损坏的清单路径仍会被拒绝。
+
+`python3 scripts/test-subscription-bootstrap.py` 使用真实 HTTPS 测试服务覆盖系统 DNS 失败、超时、fake-IP、完整 A/AAAA 校验、空清单、异常清单路径、TLS 校验和总时间预算。

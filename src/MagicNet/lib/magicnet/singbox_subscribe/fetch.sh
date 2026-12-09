@@ -7,9 +7,21 @@ magicnet_singbox_parse_subscription_usage() {
       {
         bytes += length($0) + 1
         sub(/\r$/, "")
-        if ($0 ~ /^HTTP\/[0-9.]+ [0-9][0-9][0-9]/) { reset(); status = $2; ended = 0; next }
+        if ($0 ~ /^HTTP\/[0-9.]+ [0-9][0-9][0-9]/) { reset(); status = $2; ended = 0; unsafe_redirect = 0; next }
         if ($0 == "") { ended = 1; next }
-        if (ended || tolower($0) !~ /^subscription-userinfo[ \t]*:/) next
+        if (ended) next
+        # Newer curl versions omit userinfo from redirect_url. Reject it in
+        # the original header without retaining the header or credentials.
+        if (tolower($0) ~ /^location[ \t]*:/) {
+          location = $0; sub(/^[^:]*:[ \t]*/, "", location)
+          if (location ~ /^([A-Za-z][A-Za-z0-9+.-]*:)?\/\//) {
+            sub(/^([A-Za-z][A-Za-z0-9+.-]*:)?\/\//, "", location)
+            sub(/[\/?#].*$/, "", location)
+            if (index(location, "@")) unsafe_redirect = 1
+          }
+          next
+        }
+        if (tolower($0) !~ /^subscription-userinfo[ \t]*:/) next
         sub(/^[^:]*:[ \t]*/, "")
         count = split($0, fields, ";")
         for (i = 1; i <= count; i++) {
@@ -22,6 +34,7 @@ magicnet_singbox_parse_subscription_usage() {
       }
       END {
         if (bytes > 65536 || status !~ /^2[0-9][0-9]$/ || !ended) reset()
+        if (status ~ /^30[12378]$/ && unsafe_redirect) exit 1
         expiry = number("expire"); if (expiry == "0") expiry = "null"
         printf "{\"state\":\"fresh\",\"upload_bytes\":%s,\"download_bytes\":%s,\"total_bytes\":%s,\"expire_epoch\":%s,\"updated_epoch\":%.0f}\n", number("upload"), number("download"), number("total"), expiry, updated
       }'
@@ -78,12 +91,20 @@ MAGICNET_SUB_RESOLVE_TIMEOUT=10
 # Used once, only for a 403 under the default curl User-Agent (issue #434).
 MAGICNET_SUB_FALLBACK_USER_AGENT=clash.meta
 
-magicnet_singbox_subscription_trust_configured() {
-    [ -n "${MODDIR:-}" ] && {
-        [ -e "${MODDIR}/.config/sing-box/subscription-trust.list" ] ||
-            [ -L "${MODDIR}/.config/sing-box/subscription-trust.list" ]
-    }
-}
+magicnet_singbox_subscription_trust_configured() (
+    [ -n "${MODDIR:-}" ] || return 1
+    _trust_path="${MODDIR}/.config/sing-box/subscription-trust.list"
+    # "sub trust clear" leaves an empty regular file. It grants no exceptions.
+    # Keep unsafe or unreadable paths on the Rust policy-validation path.
+    [ ! -L "$_trust_path" ] || return 0
+    [ -e "$_trust_path" ] || return 1
+    if [ -f "$_trust_path" ] && [ -r "$_trust_path" ] && [ ! -s "$_trust_path" ] &&
+        timeout "$MAGICNET_SUB_RESOLVE_TIMEOUT" "${MODDIR}/cli" sub check-source \
+            "${_subscription_scheme:-}" "${_subscription_host:-}" "${_subscription_port:-}" >/dev/null 2>&1; then
+        return 1
+    fi
+    return 0
+)
 
 magicnet_singbox_subscription_hostname_valid() (
     _subscription_hostname="$1"
@@ -426,16 +447,101 @@ magicnet_singbox_public_address() (
     magicnet_singbox_public_ipv6 "$_subscription_address"
 )
 
+# Validate the complete answer set before emitting any curl pins.
+magicnet_singbox_subscription_public_addresses_valid() (
+    [ -n "$1" ] && [ "${#1}" -le 65536 ] || return 1
+    while IFS= read -r _public_address; do
+        magicnet_singbox_public_address "$_public_address" || return 1
+    done <<EOF
+$1
+EOF
+)
+
+# Android netd DNS may itself depend on the unavailable transparent proxy.
+# Bootstrap only ordinary public HTTPS sources through the existing AliDNS
+# service, pinned to its address. Send only the hostname, never the source URL.
+magicnet_singbox_subscription_bootstrap_addresses() (
+    _bootstrap_host="$1"
+    _bootstrap_port="$2"
+    _bootstrap_deadline="$3"
+    case "$_bootstrap_host" in *:*) return 1 ;; esac
+    case "$_bootstrap_host" in *[!0-9.]*) ;; *) return 1 ;; esac
+    ! magicnet_singbox_subscription_trust_configured || return 1
+    "${MODDIR}/cli" sub check-source https "$_bootstrap_host" "$_bootstrap_port" >/dev/null 2>&1 || return 1
+    _bootstrap_curl=$(magicnet_singbox_trusted_curl) || return 1
+    if command -v magicnet_require_jq >/dev/null 2>&1; then
+        _bootstrap_jq=$(magicnet_require_jq "packaged jq is unavailable") || return 1
+    elif [ -x "${MODDIR}/bin/jq" ]; then
+        _bootstrap_jq="${MODDIR}/bin/jq"
+    else
+        _bootstrap_jq=$(command -v jq) || return 1
+    fi
+    if command -v magicnet_dns_bootstrap_server >/dev/null 2>&1; then
+        _bootstrap_server=$(magicnet_dns_bootstrap_server) || return 1
+    else
+        _bootstrap_server=223.6.6.6
+    fi
+    case "$_bootstrap_server" in
+        223.6.6.6) ;;
+        2400:3200::1) _bootstrap_server='[2400:3200::1]' ;;
+        *) return 1 ;;
+    esac
+    _bootstrap_addresses=
+    for _bootstrap_type in 1 28; do
+        _bootstrap_left=$((_bootstrap_deadline - $(magicnet_singbox_fetch_clock)))
+        [ "$_bootstrap_left" -gt 0 ] || return 1
+        _bootstrap_response=$(magicnet_singbox_fetch_curl_env \
+            timeout "$_bootstrap_left" "$_bootstrap_curl" -q -fs --globoff \
+            --proto '=https' --proto-redir '=https' --max-redirs 0 --noproxy '*' \
+            --resolve "dns.alidns.com:443:$_bootstrap_server" \
+            --connect-timeout 3 --max-time "$_bootstrap_left" --max-filesize 65536 \
+            --header 'Accept: application/dns-json' --write-out '%{http_code}' \
+            "https://dns.alidns.com/resolve?name=$_bootstrap_host&type=$_bootstrap_type" 2>/dev/null) || return 1
+        [ "${#_bootstrap_response}" -le 65539 ] || return 1
+        case "$_bootstrap_response" in *200) ;; *) return 1 ;; esac
+        _bootstrap_records=$(printf '%s' "${_bootstrap_response%200}" |
+            "$_bootstrap_jq" -ers --arg host "$_bootstrap_host" --argjson kind "$_bootstrap_type" '
+              if length != 1 then error("invalid DNS response") else .[0] end
+              | (.Question | if type == "array" then . else [.] end) as $question
+              | if .Status != 0 or .TC != false or ($question | length) != 1
+                  or $question[0].type != $kind
+                  or ($question[0].name | ascii_downcase | rtrimstr(".")) != ($host | ascii_downcase)
+                then error("invalid DNS response") else . end
+              | (.Answer // [])
+              | if type != "array" or length > 128 then error("invalid DNS answers") else . end
+              | map(select(.type == 1 or .type == 28))
+              | if all(.[];
+                    (.data | type == "string")
+                    and (if .type == 1 then (.data | test("^[0-9.]+$"))
+                         else (.data | test("^[0-9A-Fa-f:.]+$")) end))
+                then map(.data) | join("\n")
+                else error("invalid DNS address") end
+            ' 2>/dev/null) || return 1
+        if [ -n "$_bootstrap_records" ]; then
+            _bootstrap_addresses="${_bootstrap_addresses:+$_bootstrap_addresses
+}$_bootstrap_records"
+        fi
+    done
+    # A and AAAA form one authorization set: never retain a partial answer.
+    magicnet_singbox_subscription_public_addresses_valid "$_bootstrap_addresses" || return 1
+    printf '%s\n' "$_bootstrap_addresses"
+)
+
 magicnet_singbox_subscription_resolve_public() {
     _subscription_url="$1"
     magicnet_singbox_subscription_parse_authority "$_subscription_url" || return 1
     [ "$_subscription_scheme" = https ] || return 1
     [ -x "${MODDIR}/cli" ] || return 1
-    _subscription_addresses=$(timeout "$MAGICNET_SUB_RESOLVE_TIMEOUT" \
-        "${MODDIR}/cli" sub resolve-host "$_subscription_host" "$_subscription_port" 2>/dev/null) || return 1
-    [ -n "$_subscription_addresses" ] || return 1
+    _subscription_resolve_deadline=$(($(magicnet_singbox_fetch_clock) + MAGICNET_SUB_RESOLVE_TIMEOUT))
+    _subscription_system_timeout=$MAGICNET_SUB_RESOLVE_TIMEOUT
+    [ "$_subscription_system_timeout" -le 3 ] || _subscription_system_timeout=3
+    _subscription_addresses=$(timeout "$_subscription_system_timeout" \
+        "${MODDIR}/cli" sub resolve-host "$_subscription_host" "$_subscription_port" 2>/dev/null) || _subscription_addresses=
+    if ! magicnet_singbox_subscription_public_addresses_valid "$_subscription_addresses"; then
+        _subscription_addresses=$(magicnet_singbox_subscription_bootstrap_addresses \
+            "$_subscription_host" "$_subscription_port" "$_subscription_resolve_deadline") || return 1
+    fi
     while IFS= read -r _subscription_address; do
-        magicnet_singbox_public_address "$_subscription_address" || return 1
         _subscription_resolve_address=$(magicnet_singbox_subscription_pin_address "$_subscription_address")
         printf '%s|%s|%s\n' "$_subscription_host" "$_subscription_port" "$_subscription_resolve_address"
     done <<EOF
@@ -594,8 +700,10 @@ magicnet_singbox_fetch_response() (
     wait "$_curl_pid" || _fetch_result=$?
     _curl_pid=
     exec 9>&-
-    wait "$_headers_pid" || true
+    _headers_result=0
+    wait "$_headers_pid" || _headers_result=$?
     _headers_pid=
+    [ "$_headers_result" -eq 0 ] || return 3
     [ "$_stream_result" -eq 0 ] || return 23
     [ "$(wc -c <"$_download_file")" -le "$MAGICNET_SUB_MAX_RESPONSE_BYTES" ] || return 63
     [ "$(wc -c <"${_download_file}.response")" -le 65536 ] || return 63

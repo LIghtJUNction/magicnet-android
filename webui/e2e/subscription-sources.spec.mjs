@@ -162,10 +162,15 @@ test("a failed apply retains the old source and edited draft for retry", async (
   await finish(page, "error");
   await expect(editor).toHaveValue("https://b.invalid/sub");
   await expect(page.getByRole("heading", { name: "provider.example", exact: true })).toBeVisible();
+  const recovery = page.locator(".subscription-feedback").filter({ has: page.getByRole("button", { name: "重试导入", exact: true }) });
+  await expect(recovery).toContainText("订阅更新未完成");
+  await editor.fill("");
+  await expect(recovery.getByRole("button", { name: "重试导入", exact: true })).toBeDisabled();
+  await editor.fill("https://c.invalid/sub");
   await page.evaluate(() => { window.__sources.failLaunch = false; });
-  await page.getByRole("button", { name: "保存并应用", exact: true }).click();
+  await recovery.getByRole("button", { name: "重试导入", exact: true }).click();
   await finish(page);
-  expect(await page.evaluate(() => window.__sources.data.configuration.sing_box_urls)).toEqual(["https://b.invalid/sub"]);
+  expect(await page.evaluate(() => window.__sources.data.configuration.sing_box_urls)).toEqual(["https://c.invalid/sub"]);
 });
 
 test("source list supports add remove reorder replace clear and re-add", async ({ page }) => {
@@ -219,4 +224,23 @@ test("over-limit input cannot silently remove a source", async ({ page }) => {
   await page.getByLabel("订阅链接，每行一个", { exact: true }).fill(Array.from({ length: 6 }, (_, i) => `https://${i}.invalid/sub`).join("\n"));
   await expect(page.getByRole("button", { name: "保存并应用", exact: true })).toBeDisabled();
   expect(await page.evaluate(() => window.__sources.launches)).toBe(0);
+});
+
+test("a failed local import asks for its file again instead of refreshing the old source", async ({ page }) => {
+  await mount(page);
+  await page.getByRole("button", { name: "管理来源", exact: true }).click();
+  await page.evaluate(() => { window.__sources.failLaunch = true; });
+  const file = { name: "fixture.yaml", mimeType: "application/yaml", buffer: Buffer.from('proxies:\n  - {name: test, type: trojan, server: test.invalid, port: 443, password: fixture}\n') };
+  await page.locator('input[type="file"]').setInputFiles(file);
+  await finish(page, "error");
+  expect(await page.evaluate(() => window.__sources.data.source.mode)).toBe("remote_url");
+  const choose = page.getByRole("button", { name: "重新选择文件", exact: true });
+  await expect(choose).toBeEnabled();
+  await page.evaluate(() => { window.__sources.failLaunch = false; });
+  const chooser = page.waitForEvent("filechooser");
+  await choose.click();
+  await (await chooser).setFiles(file);
+  await finish(page);
+  expect(await page.evaluate(() => window.__sources.data.source.mode)).toBe("local_file");
+  expect(await page.evaluate(() => window.__sources.launches)).toBe(2);
 });

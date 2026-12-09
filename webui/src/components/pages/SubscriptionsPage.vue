@@ -22,6 +22,7 @@ import {
   backgroundTaskBlocksLaunch,
   isSubscriptionBackgroundArgs,
   subscriptionLifecycleRunning,
+  subscriptionLifecycleStatus,
 } from "@/composables/backgroundTasks";
 import {
   copyText,
@@ -49,6 +50,7 @@ import SubscriptionScheduleCard from "./subscriptions/SubscriptionScheduleCard.v
 import SubscriptionUsageList from "./subscriptions/SubscriptionUsageList.vue";
 import { buildSubscriptionUsageOverview } from "@/composables/subscriptionUsage";
 import SubscriptionLifecycleRecord from "./subscriptions/SubscriptionLifecycleRecord.vue";
+import { subscriptionFailureMessage } from "./subscriptions/subscriptionFailure";
 import { pendingSubscriptionDraft, takePendingSubscriptionDraft } from "./subscriptionDraft";
 
 const {
@@ -122,13 +124,19 @@ const applyLabel = computed(() => !subscriptionReady.value ? t("保存并应用"
   ? t("移除所有来源") : configured.value ? t("保存并应用") : t("添加并启用"));
 const usageRows = computed(() => buildSubscriptionUsageOverview(state.subscriptions));
 const lifecycleRunning = computed(() => subscriptionLifecycleRunning(state.backgroundTask, state.subscriptions.updateRunning));
+const lifecycleFailed = computed(() => subscriptionReady.value
+  && subscriptionLifecycleStatus(state, configured.value) === "error");
+const retryLocalFile = computed(() => !dirty.value && state.backgroundTask.status === "error"
+  && state.backgroundTask.args === "webui payload apply-subscription-source [private-payload]");
+const canRetry = computed(() => canWrite.value && !sourceWriteRunning.value
+  && (retryLocalFile.value || ((dirty.value || !configured.value) ? !!canonicalDraft.value && canApply.value : true)));
 const sourceCount = computed(() => state.subscriptions.sourceMode === "local" ? 1 : state.subscriptions.configuredCount);
 const lifecycleMessage = computed(() => {
   if (lifecycleRunning.value) return t("正在更新订阅，完成后用量与节点会自动刷新。");
   if (state.backgroundTask.status === "timeout" && isSubscriptionBackgroundArgs(state.backgroundTask.args)) {
     return t("更新仍可能在后台进行，可重新读取状态确认。");
   }
-  if (["failed", "interrupted"].includes(state.subscriptions.lastResult)) return t("最近一次更新未完成，当前仍保留原有配置。");
+  if (lifecycleFailed.value) return subscriptionFailureMessage(state.subscriptions);
   return "";
 });
 
@@ -157,6 +165,13 @@ function cancelEditing(): void {
 function showActionMessage(message: string): void {
   actionMessage.value = message;
   state.output = message;
+}
+
+async function retrySubscriptions(): Promise<void> {
+  if (!canRetry.value) return;
+  if (retryLocalFile.value) chooseLocalSubscriptions();
+  else if (dirty.value || !configured.value) await applySubscriptions();
+  else await updateSubscriptions();
 }
 
 async function updateSubscriptions(): Promise<void> {
@@ -209,7 +224,10 @@ watch(() => state.backgroundTask.status, async (status) => {
   if (!isSubscriptionBackgroundArgs(state.backgroundTask.args)) return;
   if (status === "done") await refreshSubs(true);
   // A polling timeout is not proof that the device transaction failed.
-  if (status === "error") pendingApply.value = null;
+  if (status === "error") {
+    pendingApply.value = null;
+    actionMessage.value = "";
+  }
 });
 
 async function clearSubscriptions(): Promise<void> {
@@ -401,6 +419,7 @@ async function copySummary(): Promise<void> {
 
 <template>
   <div class="subscriptions-page">
+    <input ref="subscriptionFileInput" class="hidden" type="file" accept=".yaml,.yml,.json,.txt,.list,.conf,application/json,application/yaml,text/yaml,text/plain" @change="importLocalSubscriptions">
     <PageHeader :title="t('订阅')">
       <template #actions>
         <Button variant="ghost" :disabled="!state.hasKsu" :loading="state.subscriptionReadStatus === 'loading' || isRunning('refresh-subs')" :aria-label="t('重新读取订阅状态')" @click="withAction('refresh-subs', () => refreshSubs())">
@@ -428,9 +447,15 @@ async function copySummary(): Promise<void> {
       </div>
     </section>
 
-    <p v-if="lifecycleMessage" class="subscription-feedback" role="status" :data-error="!lifecycleRunning">
-      {{ lifecycleMessage }}
-    </p>
+    <section v-if="lifecycleMessage" class="subscription-feedback" :data-error="!lifecycleRunning">
+      <p role="status">{{ lifecycleMessage }}</p>
+      <div v-if="lifecycleFailed" class="subscription-recovery-actions">
+        <Button size="sm" :disabled="!canRetry" :loading="sourceWriteRunning || isRunning('update-all')" @click="retrySubscriptions">
+          <RefreshCw :size="16" />{{ retryLocalFile ? t("重新选择文件") : t("重试导入") }}
+        </Button>
+        <Button size="sm" variant="ghost" @click="openEditor">{{ t("检查来源") }}</Button>
+      </div>
+    </section>
     <p v-if="actionMessage" class="subscription-feedback" role="status">{{ actionMessage }}</p>
 
     <section v-if="editorOpen || !configured" id="subscription-editor" ref="editorPanel" class="source-editor" :aria-label="t('编辑订阅来源')">
@@ -457,7 +482,6 @@ async function copySummary(): Promise<void> {
         <span v-if="inputSummary.duplicate || inputSummary.overLimit">{{ t("有效 {value} · 重复 {value2} · 超限 {value3}", { value: inputSummary.valid, value2: inputSummary.duplicate, value3: inputSummary.overLimit }) }}</span>
       </div>
       <div class="editor-actions">
-        <input ref="subscriptionFileInput" class="hidden" type="file" accept=".yaml,.yml,.json,.txt,.list,.conf,application/json,application/yaml,text/yaml,text/plain" @change="importLocalSubscriptions">
         <div class="source-save-actions">
           <Button v-if="configured" variant="ghost" :disabled="lifecycleRunning" @click="cancelEditing">{{ t("取消") }}</Button>
           <Button :disabled="!canWrite || !canApply || lifecycleRunning || state.busy || sourceWriteRunning" :loading="isRunning('apply-subscriptions')" @click="applySubscriptions"><component :is="subscriptionReady && configured && !canonicalDraft ? Trash2 : Save" :size="16" />{{ applyLabel }}</Button>
@@ -538,6 +562,8 @@ async function copySummary(): Promise<void> {
 .unsaved-note { color: var(--mn-warning); }
 .subscription-feedback { margin: 20px 0; border-radius: var(--mn-radius-md); padding: 16px 20px; color: var(--mn-ink-soft); background: var(--mn-surface-sunken); font-size: .875rem; line-height: 1.65; overflow-wrap: anywhere; }
 .subscription-feedback[data-error="true"] { color: var(--mn-warning); }
+.subscription-feedback > p { margin: 0; }
+.subscription-recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .usage-footnote { margin: 0 0 28px; color: var(--mn-ink-muted); font-size: .8125rem; line-height: 1.6; }
 .source-editor { margin: 32px 0; padding: 24px; border-radius: var(--mn-radius-lg); background: var(--mn-surface-raised); scroll-margin-top: 120px; }
 .editor-heading h3 { margin: 0; font-size: 1rem; font-weight: 600; }

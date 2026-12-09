@@ -74,3 +74,37 @@ test("a failed first read protects existing subscriptions and keeps every draft 
   await expect(page.getByRole("button", { name: "保存并应用", exact: true })).toBeDisabled();
   expect(await page.evaluate(() => window.__recovery.writes)).toEqual([]);
 });
+
+test("a failed download explains the stage and opens the existing source for repair", async ({ page }) => {
+  const data = subscriptionData();
+  data.last = { ...data.last, phase: "fetch", result: "failed", has_reason: true };
+  await page.addInitScript(data => {
+    localStorage.setItem("magicnet.webui.onboarding.v1", "dismissed");
+    localStorage.setItem("magicnet.webui.locale", "zh-CN");
+    window.ksu = { spawn(command, _args, _options, callbackName) {
+      setTimeout(() => {
+        const callback = window[callbackName];
+        if (command.includes("--json sub inspect")) {
+          callback.stdout.emit("data", JSON.stringify({ schema: 1, ok: true, command: "sub.inspect", data }));
+        }
+        callback.emit("exit", 0);
+      }, 10);
+    } };
+  }, data);
+  await page.goto("/#/subs", { waitUntil: "networkidle" });
+  const recovery = page.locator(".subscription-feedback").filter({ has: page.getByRole("button", { name: "重试导入", exact: true }) });
+  await expect(recovery).toContainText("订阅下载失败");
+  await expect(recovery).toContainText("检查链接");
+  await expect(recovery).not.toContainText("fetch_failed");
+  await expect(recovery).not.toContainText("token=secret");
+  await expect(recovery.getByRole("button", { name: "重试导入", exact: true })).toBeEnabled();
+  await recovery.getByRole("button", { name: "检查来源", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "订阅链接，每行一个", exact: true });
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue(data.configuration.sing_box_urls[0]);
+  await expect(page.getByRole("button", { name: "导入文件", exact: true })).toBeVisible();
+  await page.getByText("更新记录", { exact: true }).click();
+  await expect(page.locator(".update-record")).toContainText("订阅下载失败");
+  await expect(page.locator(".update-record")).not.toContainText("fetch_failed");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

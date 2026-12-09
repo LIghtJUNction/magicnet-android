@@ -3,6 +3,7 @@ import { locale, t } from "@/i18n";
 import { computed } from "vue";
 import { useMagicNet } from "@/composables/useMagicNet";
 import { subscriptionLifecycleStatus } from "@/composables/backgroundTasks";
+import { subscriptionFailureMessage } from "./subscriptionFailure";
 
 const props = defineProps<{
   configured: boolean;
@@ -24,6 +25,8 @@ function formatEpoch(epoch: number): string {
   });
 }
 
+const failureMessage = computed(() => subscriptionFailureMessage(state.subscriptions));
+
 const resultLabel = computed(() => ({
   unknown: t("状态未知"), running: t("更新中"), done: t("更新成功"), error: t("更新未完成"), timeout: t("等待确认"), idle: t("尚未更新"), empty: t("尚未添加订阅"),
 }[lifecycleStatus.value]));
@@ -39,7 +42,7 @@ const resultLabel = computed(() => ({
       <div><dt>{{ t("导入节点") }}</dt><dd>{{ t("{value} 个", { value: state.subscriptions.lastImportedCount }) }}<span v-if="state.subscriptions.lastSkippedCount"> {{ t("· 跳过 {value} 个", { value: state.subscriptions.lastSkippedCount }) }}</span></dd></div>
     </dl>
     <p v-if="lifecycleStatus === 'timeout'" role="status">{{ t("日志跟踪已结束，后台任务仍可能运行。重新读取状态可确认结果。") }}</p>
-    <p v-if="lifecycleStatus === 'error'" role="status">{{ state.subscriptions.lastReason === 'none' ? t("请重试更新，或到诊断页查看原因。") : state.subscriptions.lastReason }}</p>
+    <p v-if="lifecycleStatus === 'error'" role="status">{{ failureMessage }}</p>
   </div>
 </template>
 
