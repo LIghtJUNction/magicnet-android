@@ -1,4 +1,5 @@
 export default {
+  "当前仍保留原有配置。": ["The previous configuration has been kept.", "Предыдущая конфигурация сохранена."],
   "重新选择文件": ["Choose the file again", "Выбрать файл снова"],
   "订阅更新被中断。请重新读取状态，再重试导入。": ["The subscription update was interrupted. Reload its status, then retry the import.", "Обновление подписки прервано. Перечитайте состояние и повторите импорт."],
   "订阅下载失败。请检查链接，切换 Wi-Fi 或移动网络后重试，也可导入本地文件。": ["Could not download the subscription. Check the link and retry on Wi-Fi or mobile data, or import a local file.", "Не удалось скачать подписку. Проверьте ссылку и повторите через Wi-Fi или мобильную сеть либо импортируйте локальный файл."],

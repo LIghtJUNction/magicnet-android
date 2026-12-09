@@ -448,7 +448,7 @@ async function copySummary(): Promise<void> {
     </section>
 
     <section v-if="lifecycleMessage" class="subscription-feedback" :data-error="!lifecycleRunning">
-      <p role="status">{{ lifecycleMessage }}</p>
+      <p role="status">{{ lifecycleMessage }}<template v-if="lifecycleFailed && configured"> {{ t("当前仍保留原有配置。") }}</template></p>
       <div v-if="lifecycleFailed" class="subscription-recovery-actions">
         <Button size="sm" :disabled="!canRetry" :loading="sourceWriteRunning || isRunning('update-all')" @click="retrySubscriptions">
           <RefreshCw :size="16" />{{ retryLocalFile ? t("重新选择文件") : t("重试导入") }}

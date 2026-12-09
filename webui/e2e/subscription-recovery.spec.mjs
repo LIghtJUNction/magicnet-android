@@ -95,6 +95,7 @@ test("a failed download explains the stage and opens the existing source for rep
   const recovery = page.locator(".subscription-feedback").filter({ has: page.getByRole("button", { name: "重试导入", exact: true }) });
   await expect(recovery).toContainText("订阅下载失败");
   await expect(recovery).toContainText("检查链接");
+  await expect(recovery).toContainText("当前仍保留原有配置。");
   await expect(recovery).not.toContainText("fetch_failed");
   await expect(recovery).not.toContainText("token=secret");
   await expect(recovery.getByRole("button", { name: "重试导入", exact: true })).toBeEnabled();
@@ -107,4 +108,14 @@ test("a failed download explains the stage and opens the existing source for rep
   await expect(page.locator(".update-record")).toContainText("订阅下载失败");
   await expect(page.locator(".update-record")).not.toContainText("fetch_failed");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // A first import has no stored source/configuration to promise to preserve.
+  await page.evaluate(async () => {
+    const { state } = (await import("/src/composables/useMagicNet.ts")).useMagicNet();
+    Object.assign(state.subscriptions, {
+      configuredCount: 0, singBoxUrls: [], lastSuccessEpoch: 0,
+      lastImportedCount: 0, sourceUsage: [],
+    });
+  });
+  await expect(recovery).toContainText("订阅下载失败");
+  await expect(recovery).not.toContainText("当前仍保留原有配置");
 });
