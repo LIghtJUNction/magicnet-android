@@ -35,7 +35,34 @@ case " $* " in
     printf '%s\n' '{"version":"test"}'
     exit 0
     ;;
+  *'https://dns.alidns.com/resolve'*|*'https://doh.pub/dns-query'*)
+    doh_body=
+    doh_args="$*"
+    set -- $doh_args
+    while [ "$#" -gt 0 ]; do
+      case "$1" in -o) shift; doh_body=$1 ;; esac
+      shift
+    done
+    [ -n "$doh_body" ] || exit 1
+    case " $doh_args " in
+      *'https://dns.alidns.com/resolve'*)
+        [ "${MAGICNET_DOH_ALIDNS_FAIL:-0}" = 1 ] && exit 1
+        ;;
+    esac
+    doh_json=${MAGICNET_DOH_BODY:-}
+    if [ -z "$doh_json" ]; then
+      doh_json='{"Status":0,"Answer":[{"type":1,"data":"1.1.1.1"}]}'
+    fi
+    printf '%s\n' "$doh_json" >"$doh_body"
+    exit 0
+    ;;
 esac
+if [ "${MAGICNET_FETCH_DIRECT_FAIL:-0}" = 1 ]; then
+  case " $* " in
+    *' --proxy http://127.0.0.1:'*|*' --proxy http://[::1]:'*) ;;
+    *) exit 1 ;;
+  esac
+fi
 [ "${MAGICNET_FETCH_FAIL:-0}" = 1 ] && exit 1
 agent=
 while [ "$#" -gt 0 ]; do
@@ -353,6 +380,81 @@ MAGICNET_FETCH_FAIL=1 PATH="$tmp/bin:$PATH" \
   magicnet_singbox_fetch_one_subscription \
   https://example.invalid/sub "$tmp/local-proxy" "" "" "" '#1' 2>/dev/null && exit 1 || true
 grep -q '^curl ' "$tmp/log"
+: >"$tmp/log"
+
+# System DNS with no answer must not fail the import before curl. Ask the pinned
+# public DoH resolver, keep the public-address check, and still pin --resolve.
+install -d "$MODDIR/bin" "$MODDIR/.state"
+cp "$(command -v jq)" "$MODDIR/bin/jq"
+if magicnet_singbox_subscription_resolve_doh 'bad_host.example' 443; then
+  printf '%s\n' 'unsafe DoH query name was accepted' >&2
+  exit 1
+fi
+if MAGICNET_RESOLVE_RESULT=empty PATH="$tmp/bin:$PATH" \
+  magicnet_singbox_try_fetch_subscription https://1.1.1.1/sub "$tmp/literal-empty" 2 7; then
+  printf '%s\n' 'an IP literal must not be sent to public DoH' >&2
+  exit 1
+fi
+if grep -q 'dns.alidns.com/resolve' "$tmp/log"; then
+  exit 1
+fi
+: >"$tmp/log"
+MAGICNET_RESOLVE_RESULT=empty PATH="$tmp/bin:$PATH" \
+  magicnet_singbox_try_fetch_subscription https://example.invalid/sub "$tmp/doh" 2 12
+grep -q 'https://dns.alidns.com/resolve?name=example.invalid&type=A' "$tmp/log"
+grep -q -- '--resolve dns.alidns.com:443:223.5.5.5,223.6.6.6' "$tmp/log"
+grep -q -- '--resolve example.invalid:443:1.1.1.1' "$tmp/log"
+test "$(cat "$tmp/doh")" = ok
+: >"$tmp/log"
+if MAGICNET_RESOLVE_RESULT=empty MAGICNET_DOH_BODY='{"Status":0,"Answer":[{"type":1,"data":"10.0.0.1"}]}' \
+  PATH="$tmp/bin:$PATH" \
+  magicnet_singbox_try_fetch_subscription https://example.invalid/sub "$tmp/doh-private" 2 12; then
+  printf '%s\n' 'a private DoH answer must fail closed' >&2
+  exit 1
+fi
+if grep -q -- '--resolve example.invalid:443:10.0.0.1' "$tmp/log"; then
+  exit 1
+fi
+test ! -e "$tmp/doh-private"
+: >"$tmp/log"
+MAGICNET_RESOLVE_RESULT=empty MAGICNET_DOH_ALIDNS_FAIL=1 PATH="$tmp/bin:$PATH" \
+  magicnet_singbox_try_fetch_subscription https://example.invalid/sub "$tmp/doh-fallback" 2 12
+grep -q 'https://doh.pub/dns-query?name=example.invalid&type=A' "$tmp/log"
+grep -q -- '--resolve doh.pub:443:1.12.12.12,120.53.53.53' "$tmp/log"
+test "$(cat "$tmp/doh-fallback")" = ok
+unset MAGICNET_DOH_BODY MAGICNET_DOH_ALIDNS_FAIL MAGICNET_RESOLVE_RESULT
+: >"$tmp/log"
+
+# Root never enters TUN. After a direct failure, retry once through the module's
+# own unauthenticated loopback listener. HTTP errors and arbitrary proxies do not.
+install -d "$MODDIR/.config/sing-box"
+printf '%s\n' '{"inbounds":[{"type":"mixed","listen":"127.0.0.1","listen_port":2080}]}' \
+  >"$MODDIR/.config/sing-box/config.json"
+if MAGICNET_FETCH_HTTP_ERROR=404 PATH="$tmp/bin:$PATH" \
+  magicnet_singbox_fetch_one_subscription \
+  https://example.invalid/sub "$tmp/missing-proxy" "" "" "" '#1'; then
+  printf '%s\n' 'HTTP 404 must not be retried through the local listener' >&2
+  exit 1
+fi
+test "$(grep -c '^curl ' "$tmp/log")" -eq 1
+if grep -q -- '--proxy' "$tmp/log"; then
+  exit 1
+fi
+: >"$tmp/log"
+MAGICNET_FETCH_DIRECT_FAIL=1 PATH="$tmp/bin:$PATH" \
+  magicnet_singbox_fetch_one_subscription \
+  https://example.invalid/sub "$tmp/loopback" "" "" "" '#1'
+grep -qx 'warn Direct subscription fetch failed; retrying once through the local proxy listener' "$tmp/log"
+grep -q -- '--proxy http://127.0.0.1:2080' "$tmp/log"
+proxy_line=$(grep -- '--proxy http://127.0.0.1:2080' "$tmp/log")
+case "$proxy_line" in
+  *'--resolve'*) printf '%s\n' 'loopback retry must not pin DNS' >&2; exit 1 ;;
+esac
+test "$(grep -c -- '--proxy http://127.0.0.1:2080' "$tmp/log")" -eq 1
+test "$(cat "$tmp/loopback")" = ok
+printf '%s\n' '{}' >"$MODDIR/.config/sing-box/config.json"
+unset MAGICNET_FETCH_DIRECT_FAIL MAGICNET_FETCH_HTTP_ERROR
+: >"$tmp/log"
 . "$ROOT/src/MagicNet/lib/magicnet/singbox_subscribe/update.sh"
 magicnet_singbox_update_lock_acquire
 if (magicnet_singbox_update_lock_acquire) 2>/dev/null; then
