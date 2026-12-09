@@ -428,12 +428,16 @@ magicnet_singbox_public_address() (
 
 # libc getaddrinfo follows the transparent DNS redirect. A stopped core, or a
 # leftover redirect from another VPN, then fails every subscription fetch before
-# curl runs. Ask a pinned public DoH resolver on port 443 instead. A resolver
-# that returned any private address still fails closed above; this path is only
-# for "no answer".
+# curl runs. Ask a pinned public DoH resolver on port 443 instead. Only the
+# operator-submitted hostname is queried, never the path, query, or token. A
+# resolver that returned any private address fails the whole lookup; this path
+# is only for "no answer". The third argument is the remaining fetch budget.
 magicnet_singbox_subscription_resolve_doh() (
     _doh_name=$1
     _doh_port=$2
+    _doh_budget=${3:-10}
+    case "$_doh_budget" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$_doh_budget" -gt 0 ] || return 1
     _doh_curl=$(magicnet_singbox_trusted_curl) || return 1
     _doh_jq="${MODDIR}/bin/jq"
     [ -x "$_doh_jq" ] || return 1
@@ -442,44 +446,69 @@ magicnet_singbox_subscription_resolve_doh() (
     _doh_body="${MODDIR}/.state/subscription-doh.$$"
     umask 077
     trap 'rm -f "$_doh_body"' EXIT
+    _doh_deadline=$(($(magicnet_singbox_fetch_clock) + _doh_budget))
     _doh_found=1
-    # name, pinned addresses, query URL. Both endpoints speak DNS-JSON.
-    _doh_try() {
+    _doh_query() {
         _doh_resolver=$1
         _doh_pins=$2
         _doh_url=$3
+        _doh_left=$((_doh_deadline - $(magicnet_singbox_fetch_clock)))
+        [ "$_doh_left" -gt 0 ] || return 1
+        _doh_connect=$_doh_left
+        [ "$_doh_connect" -le 5 ] || _doh_connect=5
+        _doh_max=$_doh_left
+        [ "$_doh_max" -le 10 ] || _doh_max=10
         rm -f "$_doh_body"
         magicnet_singbox_fetch_curl_env \
             "$_doh_curl" -q -fsS --noproxy '*' --proto '=https' --max-redirs 0 \
-            --connect-timeout 5 --max-time 10 \
+            --connect-timeout "$_doh_connect" --max-time "$_doh_max" \
+            --max-filesize 65536 \
             --resolve "${_doh_resolver}:443:${_doh_pins}" \
             -H 'accept: application/dns-json' \
             -o "$_doh_body" "$_doh_url" >/dev/null 2>&1 || return 1
-        _doh_records=$("$_doh_jq" -r '
-            .Answer[]? | select(.type == 1 and (.data | type == "string")) | .data
-        ' "$_doh_body" 2>/dev/null) || return 1
-        [ -n "$_doh_records" ] || return 1
+        [ -f "$_doh_body" ] && [ ! -L "$_doh_body" ] || return 1
+        [ "$(wc -c <"$_doh_body")" -le 65536 ] || return 1
+        "$_doh_jq" -r '
+            .Answer[]? | select((.type == 1 or .type == 28) and (.data | type == "string")) | .data
+        ' "$_doh_body" 2>/dev/null || return 1
+    }
+    # name, pinned addresses. Return 2 when any answer is not public.
+    _doh_try() {
+        _doh_resolver=$1
+        _doh_pins=$2
         _doh_lines=
-        while IFS= read -r _doh_address; do
-            [ -n "$_doh_address" ] || continue
-            magicnet_singbox_public_address "$_doh_address" || return 1
-            _doh_pin=$(magicnet_singbox_subscription_pin_address "$_doh_address")
-            _doh_lines="${_doh_lines}${_doh_name}|${_doh_port}|${_doh_pin}
+        _doh_saw=1
+        for _doh_type in A AAAA; do
+            _doh_records=$(_doh_query "$_doh_resolver" "$_doh_pins" \
+                "https://${_doh_resolver}${3}?name=${_doh_query_name}&type=${_doh_type}") || {
+                [ "$_doh_type" = A ] && return 1
+                break
+            }
+            [ -n "$_doh_records" ] || continue
+            while IFS= read -r _doh_address; do
+                [ -n "$_doh_address" ] || continue
+                magicnet_singbox_public_address "$_doh_address" || return 2
+                _doh_pin=$(magicnet_singbox_subscription_pin_address "$_doh_address")
+                _doh_lines="${_doh_lines}${_doh_name}|${_doh_port}|${_doh_pin}
 "
-        done <<EOF
+                _doh_saw=0
+            done <<EOF
 $_doh_records
 EOF
-        [ -n "$_doh_lines" ] || return 1
+        done
+        [ "$_doh_saw" -eq 0 ] || return 1
         printf '%s' "$_doh_lines"
     }
     _doh_query_name=$(printf '%s' "$_doh_name" | sed 's/[^ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-]//g')
     [ "$_doh_query_name" = "$_doh_name" ] || return 1
-    if _doh_try dns.alidns.com "223.5.5.5,223.6.6.6" \
-        "https://dns.alidns.com/resolve?name=${_doh_query_name}&type=A"; then
-        _doh_found=0
-    elif _doh_try doh.pub "1.12.12.12,120.53.53.53" \
-        "https://doh.pub/dns-query?name=${_doh_query_name}&type=A"; then
-        _doh_found=0
+    _doh_try dns.alidns.com "223.5.5.5,223.6.6.6" "/resolve" && _doh_found=0
+    _doh_try_rc=$?
+    if [ "$_doh_found" -ne 0 ] && [ "$_doh_try_rc" -eq 2 ]; then
+        return 1
+    fi
+    if [ "$_doh_found" -ne 0 ]; then
+        _doh_try doh.pub "1.12.12.12,120.53.53.53" "/dns-query" && _doh_found=0
+        [ "$?" -ne 2 ] || return 1
     fi
     return "$_doh_found"
 )
@@ -497,7 +526,8 @@ magicnet_singbox_subscription_resolve_public() {
         if magicnet_singbox_public_ipv4 "$_subscription_host"; then
             return 1
         fi
-        magicnet_singbox_subscription_resolve_doh "$_subscription_host" "$_subscription_port"
+        magicnet_singbox_subscription_resolve_doh "$_subscription_host" "$_subscription_port" \
+            "${MAGICNET_SUB_DOH_BUDGET:-$MAGICNET_SUB_RESOLVE_TIMEOUT}"
         return
     fi
     while IFS= read -r _subscription_address; do
@@ -509,8 +539,42 @@ $_subscription_addresses
 EOF
 }
 
-# Only the managed loopback mixed/http inbound. An environment proxy is still
-# rejected: it would skip this destination check.
+# The configured port must be held by this module's sing-box binary. A stale
+# config is not proof that the listener is ours.
+magicnet_singbox_module_owns_listener() {
+    _listen_port=$1
+    _listen_v6=$2
+    [ -n "${MODDIR:-}" ] && [ -x "${MODDIR}/bin/sing-box" ] || return 1
+    _listen_expected=$(readlink -f "${MODDIR}/bin/sing-box" 2>/dev/null) || return 1
+    _listen_hex=$(printf '%04X' "$_listen_port")
+    _listen_table=/proc/net/tcp
+    _listen_ip=0100007F
+    if [ "$_listen_v6" -eq 1 ]; then
+        _listen_table=/proc/net/tcp6
+        _listen_ip=00000000000000000000000001000000
+    fi
+    [ -r "$_listen_table" ] || return 1
+    _listen_inodes=$(awk -v ip="$_listen_ip" -v port="$_listen_hex" '
+        $4 == "0A" {
+            split($2, addr, ":")
+            if (toupper(addr[1]) == ip && toupper(addr[2]) == port) print $10
+        }' "$_listen_table")
+    [ -n "$_listen_inodes" ] || return 1
+    for _listen_pid_dir in /proc/[0-9]*; do
+        _listen_exe=$(readlink -f "$_listen_pid_dir/exe" 2>/dev/null || true)
+        [ "$_listen_exe" = "$_listen_expected" ] || continue
+        for _listen_fd in "$_listen_pid_dir"/fd/*; do
+            _listen_target=$(readlink "$_listen_fd" 2>/dev/null || true)
+            for _listen_inode in $_listen_inodes; do
+                [ "$_listen_target" = "socket:[$_listen_inode]" ] && return 0
+            done
+        done
+    done
+    return 1
+}
+
+# Only the managed mixed-in listener, and only while this module's sing-box
+# process holds it. An environment proxy is not accepted.
 magicnet_singbox_local_mixed_proxy() {
     [ -n "${MODDIR:-}" ] || return 1
     _mixed_jq="${MODDIR}/bin/jq"
@@ -518,18 +582,26 @@ magicnet_singbox_local_mixed_proxy() {
     [ -x "$_mixed_jq" ] && [ -f "$_mixed_config" ] || return 1
     _mixed_proxy=$("$_mixed_jq" -r '
         [ .inbounds[]?
-          | select(.type == "mixed" or .type == "http")
+          | select(.tag == "mixed-in" and .type == "mixed")
           | select(.listen == "127.0.0.1" or .listen == "::1")
           | select(((.users // []) | length) == 0)
           | select(.listen_port | type == "number" and . >= 1 and . <= 65535)
-          | if .listen == "::1" then "http://[::1]:\(.listen_port)"
-            else "http://127.0.0.1:\(.listen_port)" end
+          | [.listen, (.listen_port | tostring)] | join(" ")
         ][0] // empty
     ' "$_mixed_config" 2>/dev/null) || return 1
-    case "$_mixed_proxy" in
-        http://127.0.0.1:[0-9]* | http://\[::1\]:[0-9]*) printf '%s\n' "$_mixed_proxy" ;;
+    _mixed_listen=${_mixed_proxy%% *}
+    _mixed_port=${_mixed_proxy##* }
+    case "$_mixed_listen:$_mixed_port" in
+        127.0.0.1:[0-9]*) _mixed_v6=0 ;;
+        ::1:[0-9]*) _mixed_v6=1 ;;
         *) return 1 ;;
     esac
+    magicnet_singbox_module_owns_listener "$_mixed_port" "$_mixed_v6" || return 1
+    if [ "$_mixed_v6" -eq 1 ]; then
+        printf 'http://[::1]:%s\n' "$_mixed_port"
+    else
+        printf 'http://127.0.0.1:%s\n' "$_mixed_port"
+    fi
 }
 
 # Trust is selected by the initial origin, never by a redirect target. The Rust
@@ -626,19 +698,17 @@ magicnet_singbox_fetch_response() (
     rm -f "$_download_file" "${_download_file}.usage.json" "${_download_file}.response" "$_resolve_file" "$_stream_fifo" "$_headers_fifo"
     magicnet_singbox_subscription_parse_authority "$_url" || return 3
     [ "$_max_time" -ge "$MAGICNET_SUB_RESOLVE_TIMEOUT" ] || MAGICNET_SUB_RESOLVE_TIMEOUT=$_max_time
-    # A loopback retry does not pin DNS. The core resolves the name, and TLS
-    # still has to match it. Anything else keeps the direct pinned path.
-    _fetch_proxy=
-    case "${MAGICNET_SUB_FETCH_PROXY:-}" in
-        '')
-            magicnet_singbox_subscription_resolve_source "$_url" >"$_resolve_file" || return 6
-            [ -s "$_resolve_file" ] || return 6
-            ;;
-        http://127.0.0.1:[0-9]* | http://\[::1\]:[0-9]*)
-            _fetch_proxy=$MAGICNET_SUB_FETCH_PROXY
-            ;;
+    # The optional fifth argument is the managed loopback listener. It is never
+    # read from the environment. The destination is still resolved and pinned.
+    unset MAGICNET_SUB_FETCH_PROXY
+    _fetch_proxy=${5:-}
+    case "$_fetch_proxy" in
+        ''|http://127.0.0.1:[0-9]*|http://\[::1\]:[0-9]*) ;;
         *) return 6 ;;
     esac
+    MAGICNET_SUB_DOH_BUDGET=$_max_time
+    magicnet_singbox_subscription_resolve_source "$_url" >"$_resolve_file" || return 6
+    [ -s "$_resolve_file" ] || return 6
     _max_time=$((_max_time - $(magicnet_singbox_fetch_clock) + _response_start))
     [ "$_max_time" -gt 0 ] || return 28
     mkfifo "$_stream_fifo" "$_headers_fifo" || return 1
@@ -651,37 +721,44 @@ magicnet_singbox_fetch_response() (
     set -- -q -fs --globoff --path-as-is --max-redirs 0 --proto "=$_subscription_scheme" --proto-redir "=$_subscription_scheme" \
         --compressed --max-filesize "$MAGICNET_SUB_MAX_RESPONSE_BYTES" --dump-header "$_headers_fifo"
     [ -z "${MAGICNET_SUB_USER_AGENT:-}" ] || set -- "$@" --user-agent "$MAGICNET_SUB_USER_AGENT"
-    if [ -n "$_fetch_proxy" ]; then
-        set -- "$@" --noproxy '' --proxy "$_fetch_proxy"
-    else
-        # Repeating --resolve for the same authority replaces, rather than extends,
-        # its address set. Keep all validated A/AAAA records in a single entry.
-        _resolve_authority=
-        _resolve_addresses=
-        _resolve_route=
-        while IFS='|' read -r _resolved_host _resolved_port _resolved_address _resolved_route; do
-            [ -n "$_resolved_address" ] || return 6
-            _resolved_route=${_resolved_route:-direct}
-            if [ -z "$_resolve_authority" ]; then
-                _resolve_authority="${_resolved_host}:${_resolved_port}"
-                _resolve_route=$_resolved_route
+    # Repeating --resolve for the same authority replaces, rather than extends,
+    # its address set. Keep all validated A/AAAA records in a single entry.
+    _resolve_authority=
+    _resolve_addresses=
+    _resolve_route=
+    while IFS='|' read -r _resolved_host _resolved_port _resolved_address _resolved_route; do
+        [ -n "$_resolved_address" ] || return 6
+        _resolved_route=${_resolved_route:-direct}
+        if [ -z "$_resolve_authority" ]; then
+            _resolve_authority="${_resolved_host}:${_resolved_port}"
+            _resolve_route=$_resolved_route
+        fi
+        [ "$_resolve_authority" = "${_resolved_host}:${_resolved_port}" ] || return 6
+        [ "$_resolve_route" = "$_resolved_route" ] || return 6
+        _resolve_addresses="${_resolve_addresses:+${_resolve_addresses},}${_resolved_address}"
+    done <"$_resolve_file"
+    case "$_resolve_route" in
+        direct)
+            if [ -n "$_fetch_proxy" ]; then
+                set -- "$@" --noproxy '' --proxy "$_fetch_proxy"
+            else
+                set -- "$@" --noproxy '*'
             fi
-            [ "$_resolve_authority" = "${_resolved_host}:${_resolved_port}" ] || return 6
-            [ "$_resolve_route" = "$_resolved_route" ] || return 6
-            _resolve_addresses="${_resolve_addresses:+${_resolve_addresses},}${_resolved_address}"
-        done <"$_resolve_file"
-        case "$_resolve_route" in
-            direct) set -- "$@" --noproxy '*' ;;
-            socks5://*) set -- "$@" --noproxy '' --proxy "$_resolve_route" ;;
-            *) return 6 ;;
-        esac
-        # Literal IPv6 URLs need no DNS override (old Android curl versions do not
-        # accept an IPv6 host in --resolve). The resolver validated the literal above.
-        case "$_subscription_host" in
-            *:*) ;;
-            *) set -- "$@" --resolve "${_resolve_authority}:${_resolve_addresses}" ;;
-        esac
-    fi
+            ;;
+        socks5://*)
+            # A validated SOCKS route already pins the destination. Do not add
+            # a second proxy, and do not let an HTTP listener replace it.
+            [ -z "$_fetch_proxy" ] || return 6
+            set -- "$@" --noproxy '' --proxy "$_resolve_route"
+            ;;
+        *) return 6 ;;
+    esac
+    # Literal IPv6 URLs need no DNS override (old Android curl versions do not
+    # accept an IPv6 host in --resolve). The resolver validated the literal above.
+    case "$_subscription_host" in
+        *:*) ;;
+        *) set -- "$@" --resolve "${_resolve_authority}:${_resolve_addresses}" ;;
+    esac
     set -- "$@" --connect-timeout "$_connect_timeout" --max-time "$_max_time" \
         --write-out '%{http_code}\n%{redirect_url}\n' -o "$_stream_fifo" "$_url"
     # FD 8 is a write-only body guard. Even failures before curl opens -o close
@@ -727,8 +804,14 @@ magicnet_singbox_try_fetch_subscription() (
     _fetch_deadline=$(($(magicnet_singbox_fetch_clock) + _fetch_budget))
     _fetch_hops=0
     _fetch_retries=0
+    _fetch_via=${5:-}
+    case "$_fetch_via" in
+        ''|http://127.0.0.1:[0-9]*|http://\[::1\]:[0-9]*) ;;
+        *) return 6 ;;
+    esac
     _fetch_complete=0
     _fetch_ua_fallback=0
+    _fetch_kind=other
     trap 'exit 130' HUP INT TERM
     trap '
         rm -f "${_fetch_target}.response"
@@ -738,7 +821,7 @@ magicnet_singbox_try_fetch_subscription() (
         _fetch_left=$((_fetch_deadline - $(magicnet_singbox_fetch_clock)))
         [ "$_fetch_left" -gt 0 ] || { warn "Subscription fetch timed out"; return 1; }
         _fetch_rc=0
-        magicnet_singbox_fetch_response "$_fetch_url" "$_fetch_target" "$_fetch_connect" "$_fetch_left" || _fetch_rc=$?
+        magicnet_singbox_fetch_response "$_fetch_url" "$_fetch_target" "$_fetch_connect" "$_fetch_left" "$_fetch_via" || _fetch_rc=$?
         _fetch_http=$(sed -n '1p' "${_fetch_target}.response" 2>/dev/null || true)
         case "$_fetch_rc:$_fetch_http" in
             0:2[0-9][0-9])
@@ -758,7 +841,8 @@ magicnet_singbox_try_fetch_subscription() (
                 _fetch_hops=$((_fetch_hops + 1))
                 continue
                 ;;
-            22:408|22:429|22:500|22:502|22:503|22:504|6:*|7:*|18:*|28:*|52:*|55:*|56:*|92:*|124:*) ;;
+            22:408|22:429|22:500|22:502|22:503|22:504) _fetch_kind=http ;;
+            6:*|7:*|18:*|28:*|52:*|55:*|56:*|92:*|124:*) _fetch_kind=transport ;;
             22:522) warn "Subscription HTTP status: 522" ;;
             22:404|22:410)
                 warn "Subscription HTTP status: $_fetch_http"
@@ -790,7 +874,10 @@ magicnet_singbox_try_fetch_subscription() (
                 return 1
                 ;;
         esac
-        [ "$_fetch_retries" -lt 2 ] || return 1
+        [ "$_fetch_retries" -lt 2 ] || {
+            [ "$_fetch_kind" = transport ] && return "$_fetch_rc"
+            return 1
+        }
         _fetch_retries=$((_fetch_retries + 1))
         _fetch_left=$((_fetch_deadline - $(magicnet_singbox_fetch_clock)))
         [ "$_fetch_left" -gt "$_fetch_retries" ] || return 1
@@ -847,22 +934,30 @@ magicnet_singbox_fetch_one_subscription() {
         return 0
     fi
 
+    unset MAGICNET_SUB_FETCH_PROXY
+    _fetch_started=$(magicnet_singbox_fetch_clock) || return 1
     _fetch_rc=0
     magicnet_singbox_try_fetch_subscription "$_url" "$_download_file" "$_connect_timeout" "$_max_time" || _fetch_rc=$?
-    # Root is excluded from the TUN, so a direct fetch never uses the working
-    # proxy path. One loopback retry covers a blocked direct route without
-    # accepting an arbitrary proxy. A missing subscription is not retried.
-    if [ "$_fetch_rc" -ne 0 ] && [ "$_fetch_rc" -ne 22 ] && [ "$_fetch_rc" -ne 127 ]; then
-        _mixed_proxy=$(magicnet_singbox_local_mixed_proxy 2>/dev/null || true)
-        case "$_mixed_proxy" in
-            http://127.0.0.1:[0-9]* | http://\[::1\]:[0-9]*)
+    # Root is excluded from the TUN. After a direct transport failure, retry
+    # once through the module's own mixed-in listener. The retry keeps the
+    # public-address pin and the remaining budget. HTTP results do not retry.
+    case "$_fetch_rc" in
+        7|18|28|52|55|56|92|124)
+            _fetch_left=$((_max_time - $(magicnet_singbox_fetch_clock) + _fetch_started))
+            _mixed_proxy=$(magicnet_singbox_local_mixed_proxy 2>/dev/null || true)
+            case "$_mixed_proxy" in
+                http://127.0.0.1:[0-9]* | http://\[::1\]:[0-9]*)
+                    [ "$_fetch_left" -gt 0 ] || _mixed_proxy=
+                    ;;
+                *) _mixed_proxy= ;;
+            esac
+            if [ -n "$_mixed_proxy" ]; then
                 warn "Direct subscription fetch failed; retrying once through the local proxy listener"
                 _fetch_rc=0
-                MAGICNET_SUB_FETCH_PROXY=$_mixed_proxy \
-                    magicnet_singbox_try_fetch_subscription "$_url" "$_download_file" "$_connect_timeout" "$_max_time" || _fetch_rc=$?
-                ;;
-        esac
-    fi
+                magicnet_singbox_try_fetch_subscription "$_url" "$_download_file" "$_connect_timeout" "$_fetch_left" "$_mixed_proxy" || _fetch_rc=$?
+            fi
+            ;;
+    esac
     if [ "$_fetch_rc" -eq 22 ]; then
         error "Subscription ${_label} is unavailable at the provider. Check the subscription link. Keeping the previous configuration."
         return 1
