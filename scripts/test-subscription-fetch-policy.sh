@@ -388,16 +388,16 @@ time.sleep(90)' >"$tmp/mixed.port" &
   if magicnet_singbox_local_mixed_proxy >/dev/null; then exit 1; fi
   mixed_config mixed-in
   test "$(magicnet_singbox_local_mixed_proxy)" = "socks5://127.0.0.1:$port"
-  export PATH="$tmp/bin:$PATH" MAGICNET_SUB_FETCH_PROXY=http://127.0.0.1:9
+  export MAGICNET_SUB_FETCH_PROXY=http://127.0.0.1:9
   sleep() { :; }
   : >"$tmp/log"
-  if MAGICNET_FETCH_HTTP_ERROR=522 magicnet_singbox_try_fetch_subscription \
+  if MAGICNET_FETCH_HTTP_ERROR=522 PATH="$tmp/bin:$PATH" magicnet_singbox_try_fetch_subscription \
       https://example.invalid/sub "$tmp/no-mixed" 2 20; then exit 1; fi
   test "$(grep -c '^curl ' "$tmp/log")" -eq 3
   if grep -q -- '--proxy ' "$tmp/log"; then exit 1; fi
   export MAGICNET_FETCH_DIRECT_FAIL=1
   : >"$tmp/log"
-  magicnet_singbox_try_fetch_subscription https://example.invalid/sub "$tmp/recovered" 2 20
+  PATH="$tmp/bin:$PATH" magicnet_singbox_try_fetch_subscription https://example.invalid/sub "$tmp/recovered" 2 20
   test "$(cat "$tmp/recovered")" = ok
   test "$(grep -c '^curl ' "$tmp/log")" -eq 4
   test "$(grep -c -- '--proxy ' "$tmp/log")" -eq 1
@@ -406,7 +406,7 @@ time.sleep(90)' >"$tmp/mixed.port" &
   for code in 403 404 410 503; do
     : >"$tmp/log"
     result=0
-    MAGICNET_FETCH_HTTP_ERROR=$code magicnet_singbox_try_fetch_subscription \
+    MAGICNET_FETCH_HTTP_ERROR=$code PATH="$tmp/bin:$PATH" magicnet_singbox_try_fetch_subscription \
       https://example.invalid/sub "$tmp/mixed-error" 2 20 || result=$?
     case $code in 404|410) test "$result" -eq 22 ;; *) test "$result" -eq 1 ;; esac
     test "$(grep -c -- '--proxy ' "$tmp/log")" -eq 1
