@@ -37,6 +37,12 @@ case " $* " in
     ;;
 esac
 [ "${MAGICNET_FETCH_FAIL:-0}" = 1 ] && exit 1
+if [ "${MAGICNET_FETCH_DIRECT_FAIL:-0}" = 1 ]; then
+  case " $* " in
+    *' --proxy socks5://127.0.0.1:'*) ;;
+    *) printf '000\n\n'; exit 7 ;;
+  esac
+fi
 agent=
 while [ "$#" -gt 0 ]; do
   case "$1" in -o) shift; body=$1 ;; --dump-header) shift; headers=$1 ;; --user-agent) shift; agent=$1 ;; esac
@@ -353,6 +359,63 @@ MAGICNET_FETCH_FAIL=1 PATH="$tmp/bin:$PATH" \
   magicnet_singbox_fetch_one_subscription \
   https://example.invalid/sub "$tmp/local-proxy" "" "" "" '#1' 2>/dev/null && exit 1 || true
 grep -q '^curl ' "$tmp/log"
+
+# The socket is real. Only the module PID lookup and upstream curl are fixtures.
+(
+  mkdir -p "$MODDIR/.config/sing-box" "$MODDIR/bin"
+  ln -sf "$(command -v jq)" "$MODDIR/bin/jq"
+  python3 -c 'import socket,time
+s=socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(1)
+print(s.getsockname()[1], flush=True)
+time.sleep(90)' >"$tmp/mixed.port" &
+  listener_pid=$!
+  trap 'kill "$listener_pid" 2>/dev/null || true; wait "$listener_pid" 2>/dev/null || true' EXIT
+  for _ in {1..100}; do
+    [ ! -s "$tmp/mixed.port" ] || break
+    sleep 0.02
+  done
+  port=$(cat "$tmp/mixed.port")
+  test -n "$port"
+  owner=$listener_pid
+  magicnet_singbox_owned_pids() { printf '%s\n' "$owner"; }
+  mixed_config() {
+    printf '{"inbounds":[{"type":"mixed","tag":"%s","listen":"127.0.0.1","listen_port":%s}]}\n' \
+      "$1" "$port" >"$MODDIR/.config/sing-box/config.json"
+  }
+  mixed_config custom
+  if magicnet_singbox_local_mixed_proxy >/dev/null; then exit 1; fi
+  mixed_config mixed-in
+  test "$(magicnet_singbox_local_mixed_proxy)" = "socks5://127.0.0.1:$port"
+  export PATH="$tmp/bin:$PATH" MAGICNET_SUB_FETCH_PROXY=http://127.0.0.1:9
+  sleep() { :; }
+  : >"$tmp/log"
+  if MAGICNET_FETCH_HTTP_ERROR=522 magicnet_singbox_try_fetch_subscription \
+      https://example.invalid/sub "$tmp/no-mixed" 2 20; then exit 1; fi
+  test "$(grep -c '^curl ' "$tmp/log")" -eq 3
+  if grep -q -- '--proxy ' "$tmp/log"; then exit 1; fi
+  export MAGICNET_FETCH_DIRECT_FAIL=1
+  : >"$tmp/log"
+  magicnet_singbox_try_fetch_subscription https://example.invalid/sub "$tmp/recovered" 2 20
+  test "$(cat "$tmp/recovered")" = ok
+  test "$(grep -c '^curl ' "$tmp/log")" -eq 4
+  test "$(grep -c -- '--proxy ' "$tmp/log")" -eq 1
+  grep -F -- "--proxy socks5://127.0.0.1:$port " "$tmp/log" |
+    grep -Fq -- '--resolve example.invalid:443:1.1.1.1,[2606:4700:4700::1111]'
+  for code in 403 404 410 503; do
+    : >"$tmp/log"
+    result=0
+    MAGICNET_FETCH_HTTP_ERROR=$code magicnet_singbox_try_fetch_subscription \
+      https://example.invalid/sub "$tmp/mixed-error" 2 20 || result=$?
+    case $code in 404|410) test "$result" -eq 22 ;; *) test "$result" -eq 1 ;; esac
+    test "$(grep -c -- '--proxy ' "$tmp/log")" -eq 1
+    test ! -e "$tmp/mixed-error"
+  done
+  owner=$$
+  if magicnet_singbox_local_mixed_proxy >/dev/null; then exit 1; fi
+)
+: >"$tmp/log"
 . "$ROOT/src/MagicNet/lib/magicnet/singbox_subscribe/update.sh"
 magicnet_singbox_update_lock_acquire
 if (magicnet_singbox_update_lock_acquire) 2>/dev/null; then

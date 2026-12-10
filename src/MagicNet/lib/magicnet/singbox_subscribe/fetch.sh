@@ -620,12 +620,74 @@ magicnet_singbox_fetch_curl_env() {
 
 # One authorized, pinned hop. The caller owns the small, private .response sidecar;
 # raw headers are streamed only into the numeric usage parser, never persisted.
+# The configured port must be held by this module's sing-box binary. A stale
+# config is not proof that the listener is ours.
+magicnet_singbox_module_owns_listener() {
+    _listen_port=$1
+    _listen_v6=$2
+    _listen_pids=$(magicnet_singbox_owned_pids "$_mixed_config") || return 1
+    _listen_hex=$(printf '%04X' "$_listen_port")
+    _listen_table=/proc/net/tcp
+    _listen_ip=0100007F
+    if [ "$_listen_v6" -eq 1 ]; then
+        _listen_table=/proc/net/tcp6
+        _listen_ip=00000000000000000000000001000000
+    fi
+    [ -r "$_listen_table" ] || return 1
+    _listen_inodes=$(awk -v ip="$_listen_ip" -v port="$_listen_hex" '
+        $4 == "0A" {
+            split($2, addr, ":")
+            if (toupper(addr[1]) == ip && toupper(addr[2]) == port) print $10
+        }' "$_listen_table")
+    # Require one unambiguous listener, including with SO_REUSEPORT.
+    case "$_listen_inodes" in ''|0|*[!0-9]*) return 1 ;; esac
+    for _listen_pid in $_listen_pids; do
+        for _listen_fd in /proc/"$_listen_pid"/fd/*; do
+            _listen_target=$(readlink "$_listen_fd" 2>/dev/null || true)
+            [ "$_listen_target" != "socket:[$_listen_inodes]" ] || return 0
+        done
+    done
+    return 1
+}
+
+# Only the managed mixed-in listener, and only while this module's sing-box
+# process holds it. An environment proxy is not accepted.
+magicnet_singbox_local_mixed_proxy() {
+    [ -n "${MODDIR:-}" ] || return 1
+    _mixed_jq="${MODDIR}/bin/jq"
+    _mixed_config="${MODDIR}/.config/sing-box/config.json"
+    [ -x "$_mixed_jq" ] && [ -f "$_mixed_config" ] || return 1
+    _mixed_proxy=$("$_mixed_jq" -r '
+        [ .inbounds[]?
+          | select(.tag == "mixed-in" and .type == "mixed")
+          | select(.listen == "127.0.0.1" or .listen == "::1")
+          | select(((.users // []) | length) == 0)
+          | select(.listen_port | type == "number" and floor == . and . >= 1 and . <= 65535)
+          | [.listen, (.listen_port | tostring)] | join(" ")
+        ][0] // empty
+    ' "$_mixed_config" 2>/dev/null) || return 1
+    _mixed_listen=${_mixed_proxy%% *}
+    _mixed_port=${_mixed_proxy##* }
+    case "$_mixed_listen:$_mixed_port" in
+        127.0.0.1:[0-9]*) _mixed_v6=0 ;;
+        ::1:[0-9]*) _mixed_v6=1 ;;
+        *) return 1 ;;
+    esac
+    magicnet_singbox_module_owns_listener "$_mixed_port" "$_mixed_v6" || return 1
+    if [ "$_mixed_v6" -eq 1 ]; then
+        printf 'socks5://[::1]:%s\n' "$_mixed_port"
+    else
+        printf 'socks5://127.0.0.1:%s\n' "$_mixed_port"
+    fi
+}
+
 magicnet_singbox_fetch_response() (
     umask 077
     _url="$1"
     _download_file="$2"
     _connect_timeout="$3"
     _max_time="$4"
+    _use_mixed=${5:-0}
     _resolve_file="${_download_file}.resolve"
     _stream_fifo="${_download_file}.stream"
     _headers_fifo="${_download_file}.headers"
@@ -645,6 +707,16 @@ magicnet_singbox_fetch_response() (
     [ "$_max_time" -ge "$MAGICNET_SUB_RESOLVE_TIMEOUT" ] || MAGICNET_SUB_RESOLVE_TIMEOUT=$_max_time
     magicnet_singbox_subscription_resolve_source "$_url" >"$_resolve_file" || return 6
     [ -s "$_resolve_file" ] || return 6
+    _mixed_route=
+    if [ "$_use_mixed" = 1 ]; then
+        [ "$_subscription_scheme" = https ] && [ "$_fetch_origin_scheme" = https ] || return 6
+        ! magicnet_singbox_subscription_trust_configured || return 6
+        # SOCKS5 resolves locally, so --resolve pins the destination on this
+        # path too. Account for the ownership check within the same deadline.
+        _mixed_route=$(magicnet_singbox_local_mixed_proxy 2>/dev/null) || return 6
+        [ -n "$_mixed_route" ] || return 6
+        warn "Direct subscription fetch failed; retrying once through the local proxy listener"
+    fi
     _max_time=$((_max_time - $(magicnet_singbox_fetch_clock) + _response_start))
     [ "$_max_time" -gt 0 ] || return 28
     mkfifo "$_stream_fifo" "$_headers_fifo" || return 1
@@ -673,6 +745,10 @@ magicnet_singbox_fetch_response() (
         [ "$_resolve_route" = "$_resolved_route" ] || return 6
         _resolve_addresses="${_resolve_addresses:+${_resolve_addresses},}${_resolved_address}"
     done <"$_resolve_file"
+    if [ -n "$_mixed_route" ]; then
+        [ "$_resolve_route" = direct ] || return 6
+        _resolve_route=$_mixed_route
+    fi
     case "$_resolve_route" in
         direct) set -- "$@" --noproxy '*' ;;
         socks5://*) set -- "$@" --noproxy '' --proxy "$_resolve_route" ;;
@@ -731,6 +807,7 @@ magicnet_singbox_try_fetch_subscription() (
     _fetch_deadline=$(($(magicnet_singbox_fetch_clock) + _fetch_budget))
     _fetch_hops=0
     _fetch_retries=0
+    _retry_mixed=0
     _fetch_complete=0
     _fetch_ua_fallback=0
     trap 'exit 130' HUP INT TERM
@@ -742,8 +819,16 @@ magicnet_singbox_try_fetch_subscription() (
         _fetch_left=$((_fetch_deadline - $(magicnet_singbox_fetch_clock)))
         [ "$_fetch_left" -gt 0 ] || { warn "Subscription fetch timed out"; return 1; }
         _fetch_rc=0
-        magicnet_singbox_fetch_response "$_fetch_url" "$_fetch_target" "$_fetch_connect" "$_fetch_left" || _fetch_rc=$?
+        magicnet_singbox_fetch_response "$_fetch_url" "$_fetch_target" "$_fetch_connect" "$_fetch_left" "$_retry_mixed" || _fetch_rc=$?
         _fetch_http=$(sed -n '1p' "${_fetch_target}.response" 2>/dev/null || true)
+        # The managed path gets exactly one request. Do not restart redirect,
+        # backoff or client-identity handling. Preserve permanent removal.
+        if [ "$_retry_mixed" = 1 ]; then
+            case "$_fetch_rc:$_fetch_http" in
+                0:2[0-9][0-9]|22:404|22:410) ;;
+                *) return 1 ;;
+            esac
+        fi
         case "$_fetch_rc:$_fetch_http" in
             0:2[0-9][0-9])
                 [ -s "$_fetch_target" ] || { warn "Subscription response is empty"; return 1; }
@@ -794,7 +879,16 @@ magicnet_singbox_try_fetch_subscription() (
                 return 1
                 ;;
         esac
-        [ "$_fetch_retries" -lt 2 ] || return 1
+        if [ "$_fetch_retries" -ge 2 ]; then
+            case "$_fetch_rc" in
+                7|18|28|52|55|56|92|124)
+                    case "$_fetch_http" in ''|000) ;; *) return 1 ;; esac
+                    _retry_mixed=1
+                    continue
+                    ;;
+                *) return 1 ;;
+            esac
+        fi
         _fetch_retries=$((_fetch_retries + 1))
         _fetch_left=$((_fetch_deadline - $(magicnet_singbox_fetch_clock)))
         [ "$_fetch_left" -gt "$_fetch_retries" ] || return 1
