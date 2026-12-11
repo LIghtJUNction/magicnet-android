@@ -348,6 +348,14 @@ def first(rules, field, fallback, **flow):
 
 
 cases = [
+    ("conn-service-cn-04.allawntech.com", "cn-direct", "bootstrap-local-dns"),
+    ("conn-service-cn-05.allawntech.com", "cn-direct", "bootstrap-local-dns"),
+    ("conn1.oppomobile.com", "cn-direct", "bootstrap-local-dns"),
+    ("conn2.oppomobile.com", "cn-direct", "bootstrap-local-dns"),
+    ("wifi.vivo.com.cn", "cn-direct", "bootstrap-local-dns"),
+    ("connectivity.samsung.com.cn", "cn-direct", "bootstrap-local-dns"),
+    ("connectivitycheck.platform.hihonorcloud.com", "cn-direct", "bootstrap-local-dns"),
+    ("sub.conn-service-cn-04.allawntech.com", "ad-block", "doh-cloudflare"),
     ("play.google.com", "google-proxy", "doh-google"),
     ("play.googleapis.com", "google-proxy", "doh-google"),
     ("play-fe.googleapis.com", "google-proxy", "doh-google"),

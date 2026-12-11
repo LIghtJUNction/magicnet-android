@@ -260,3 +260,15 @@ The development candidate was exercised on PHK110 / Android 16 with KernelSU roo
 The candidate CLI SHA-256 was `932ab814f518c40444d0306dda54daf2a20c8ae413ab4344e049374786486cdd`; the Android bridge SHA-256 was `4014bb23806c06c8ea36e5dab3b50defca2f7dd306824d75a146d5f662863f16`. They identify this development-device check, separately from a later reproducible release build.
 
 Targeted verification passed 49 network-access Rust tests, one machine-interface test, 11 WebUI parser/scheduling tests, ten Playwright interactions across phone and desktop layouts, 35 Java framework fixtures and three upgrade-contract tests. Vue type checking and an Android arm64 release build passed. Huawei, Samsung and MIUI still require physical-device acceptance.
+
+## Package inventory and status freshness
+
+A read-only scan lists installed packages once. The MIUI Wi-Fi and two mobile
+data checks share that inventory for the duration of the scan. Individual
+policy reads and changes resolve the package identity again. A change also
+checks identity during readback.
+
+If automatic recovery is enabled and the current boot clock is unavailable,
+`network-access.automatic` reports `unknown`, returns null for
+`last_checked_at` and `next_check_seconds`, and sets the four response counts
+to zero. The saved record stays intact. An explicit opt-out still reports `disabled`.

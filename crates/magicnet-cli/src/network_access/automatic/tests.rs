@@ -169,6 +169,25 @@ fn reboot_restarts_immediately_and_wall_clock_jumps_never_trigger_early_scans() 
 }
 
 #[test]
+fn missing_clock_does_not_project_a_previous_boot_success_or_hide_a_disabled_setting() {
+    let app = temp_app();
+    let now = clock(10, 1000);
+    run(&app, &now, "repaired");
+    let before = fs::read(app.moddir.join(STATE)).unwrap();
+    let value = status_at(&app, None);
+    assert_eq!(value["enabled"], true);
+    assert_eq!(value["phase"], "unknown");
+    assert!(value["last_checked_at"].is_null());
+    assert!(value["next_check_seconds"].is_null());
+    assert_eq!(value["checked_provider_count"], 0);
+    assert_eq!(value["repaired_count"], 0);
+    assert_eq!(fs::read(app.moddir.join(STATE)).unwrap(), before);
+    assert_eq!(status_at(&app, Some(&now))["phase"], "repaired");
+    configure_at(&app, false, &now).unwrap();
+    assert_eq!(status_at(&app, None)["phase"], "disabled");
+}
+
+#[test]
 fn inactive_runtime_does_not_create_scheduler_files_or_scan() {
     let app = temp_app();
     tick_with(&app, &clock(1, 1000), || false, |_| panic!("inactive scan")).unwrap();

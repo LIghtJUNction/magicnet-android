@@ -67,3 +67,17 @@ Google Play/services and the X Android app use the corresponding new selectors.
 
 Run `bash scripts/test-service-selectors.sh` to check imported node choices
 and reserved service-name collisions.
+
+## Android connectivity checks in China
+
+The PHK110 uses `conn-service-cn-04.allawntech.com` and
+`conn-service-cn-05.allawntech.com` to check network access. Both names also
+match the bundled advertising list. The default template matches these exact
+hosts before the advertising rules and pairs `cn-direct` with
+`bootstrap-local-dns`. Other hosts under `allawntech.com` keep their usual
+classification.
+
+The same route and DNS pair applies to `conn1.oppomobile.com`,
+`conn2.oppomobile.com`, `wifi.vivo.com.cn`, `connectivity.samsung.com.cn` and
+`connectivitycheck.platform.hihonorcloud.com`. They join the existing Xiaomi
+and Huawei checks ahead of general connectivity and speed test rules.

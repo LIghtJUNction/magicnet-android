@@ -296,6 +296,8 @@ fn status_at(app: &App, clock: Option<&Clock>) -> Value {
     match enabled(app) {
         Err(_) => view(None, "unknown", None, None),
         Ok(false) => view(Some(false), "disabled", None, None),
+        // Without a boot identity, a saved success may belong to a previous boot.
+        Ok(true) if clock.is_none() => view(Some(true), "unknown", None, None),
         Ok(true) => match State::read(app) {
             Err(_) => view(Some(true), "unknown", None, None),
             Ok(None) => view(Some(true), "waiting", clock.map(|_| 0), None),

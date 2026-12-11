@@ -20,8 +20,8 @@ import { MAX_LOCAL_CONFIG_BYTES, parseLocalConfigFile } from "./configFileImport
 const { state, loadConfig, saveConfig, syncConfigTemplate, loadConfigRepository, saveConfigRepository, openExternal, REPO } = useMagicNet();
 const { isRunning, withAction } = useActionLock();
 const DEFAULT_CONFIG_REPO_URL = "https://github.com/LIghtJUNction/MagicSingBox.git";
-const DEFAULT_CONFIG_REPO_REF = "da3d375d024e0982265bc67c48a87de7bb4f9424";
-const DEFAULT_CONFIG_REPO_SHA256 = "fe741b83040191dfeca2543c6bd630d92b06a3e6e373506a2ee32cc87fc8c9b8";
+const DEFAULT_CONFIG_REPO_REF = "4c0fbdec48a623bcca8219c6c118191ef537a5ef";
+const DEFAULT_CONFIG_REPO_SHA256 = "8e57dea400157bfe4a021e8286c017b7a886817b1e1c3716fc72a1ac8d44e20b";
 const pendingConfigAction = ref<PendingToolAction | null>(null);
 const configFileInput = ref<HTMLInputElement | null>(null);
 const localJsonStatus = ref("");

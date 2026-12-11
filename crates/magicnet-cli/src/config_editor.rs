@@ -50,10 +50,10 @@ pub(crate) fn validate_override_text(app: &App, text: &str) -> Result<(), String
 }
 const CONFIG_REPOSITORY_MAX_BYTES: usize = 16 * 1024;
 const MAGIC_SINGBOX_REPOSITORY: &str = "https://github.com/LIghtJUNction/MagicSingBox.git";
-const MAGIC_SINGBOX_REPOSITORY_REF: &str = "da3d375d024e0982265bc67c48a87de7bb4f9424";
+const MAGIC_SINGBOX_REPOSITORY_REF: &str = "4c0fbdec48a623bcca8219c6c118191ef537a5ef";
 const MAGIC_SINGBOX_REPOSITORY_PATH: &str = "config.json";
 const MAGIC_SINGBOX_REPOSITORY_SHA256: &str =
-    "fe741b83040191dfeca2543c6bd630d92b06a3e6e373506a2ee32cc87fc8c9b8";
+    "8e57dea400157bfe4a021e8286c017b7a886817b1e1c3716fc72a1ac8d44e20b";
 const SINGBOX_REPOSITORY_CONFIG: &str = ".config/magicnet/singbox-config-repo.conf";
 const STANDALONE_CONFIG_MARKER: &str = ".config/sing-box/standalone-config";
 const TAILSCALE_AUTH_PATH: &str = ".config/sing-box/tailscale-auth.json";
@@ -1796,7 +1796,7 @@ mod tests {
         assert_eq!(repository.url, MAGIC_SINGBOX_REPOSITORY);
         assert_eq!(
             repository_file_url(&repository).expect("default repository URL"),
-            "https://raw.githubusercontent.com/LIghtJUNction/MagicSingBox/da3d375d024e0982265bc67c48a87de7bb4f9424/config.json"
+            "https://raw.githubusercontent.com/LIghtJUNction/MagicSingBox/4c0fbdec48a623bcca8219c6c118191ef537a5ef/config.json"
         );
         assert_eq!(
             repository.sha256.as_deref(),

@@ -306,30 +306,41 @@ fn collect_with_cursor(app: &App, cursor: u64) -> (Vec<Value>, Vec<Policy>, Opti
     let mut providers = Vec::new();
     let mut policies = Vec::new();
     let started = Instant::now();
+    // One read-only package snapshot per scan. MIUI addresses a package by
+    // name and cannot safely observe a single member of a shared identity.
+    let mut targets = Vec::new();
+    let mut singletons = Vec::new();
+    for (&uid, names) in packages {
+        if (10000..20000).contains(&(uid % 100000)) && google_packages(names) {
+            let uid = uid.to_string();
+            if names.len() == 1 {
+                singletons.push(uid.clone());
+            }
+            targets.push(uid);
+        }
+    }
+    let target_uids = targets.join(",");
+    let single_uids = singletons.join(",");
     for offset in 0..PROVIDERS.len() {
         let provider =
             PROVIDERS[((cursor % PROVIDERS.len() as u64) as usize + offset) % PROVIDERS.len()];
-        let selected = packages
-            .iter()
-            .filter(|(uid, names)| {
-                (10000..20000).contains(&(**uid % 100000))
-                    && google_packages(names)
-                    && (!provider.starts_with("miui_") || names.len() == 1)
-            })
-            .map(|(uid, _)| uid.to_string())
-            .collect::<Vec<_>>();
         let targeted = !matches!(provider, "android" | "oplus");
-        let uids = selected.join(",");
         let request = if started.elapsed() >= Duration::from_secs(20) {
             Err("observation_budget")
         } else if targeted && inventory.is_err() {
             Err("package_inventory_unavailable")
-        } else if targeted && selected.is_empty() {
+        } else if provider.starts_with("miui_") {
+            if singletons.len() > 128 {
+                Err("observation_limit")
+            } else {
+                miui::inspect(provider, &single_uids, packages)
+            }
+        } else if targeted && targets.is_empty() {
             Err("no_targets")
-        } else if targeted && selected.len() > 128 {
+        } else if targeted && targets.len() > 128 {
             Err("observation_limit")
         } else if targeted {
-            bridge(app, &["inspect", provider, &uids])
+            bridge(app, &["inspect", provider, &target_uids])
         } else {
             bridge(app, &["inspect", provider])
         };

@@ -72,7 +72,6 @@ impl Provider {
 
 #[derive(Debug)]
 enum Request<'a> {
-    Inspect(Provider, Vec<u32>),
     Get(Provider, u32),
     Change(Provider, u32, u32, u32, &'a str),
 }
@@ -105,10 +104,6 @@ fn selected_uids(raw: &str) -> Result<Vec<u32>> {
 
 fn parse_request<'a>(args: &[&'a str]) -> Result<Request<'a>> {
     match args {
-        ["inspect", provider, uids] => Ok(Request::Inspect(
-            Provider::parse(provider)?,
-            selected_uids(uids)?,
-        )),
         ["get", provider, uid] => Ok(Request::Get(Provider::parse(provider)?, app_uid(uid)?)),
         ["change", provider, uid, before, after, package] => {
             let provider = Provider::parse(provider)?;
@@ -295,23 +290,34 @@ fn read<B: Backend>(backend: &mut B, provider: Provider, policy: &Policy) -> Res
     parse_row(&text, provider, &policy.packages[0])
 }
 
+// Only the scan can borrow an inventory. Point reads and mutations cannot
+// receive this snapshot and must resolve each live identity independently.
+pub(super) fn inspect(provider: &str, uids: &str, inventory: &Inventory) -> Result<Value> {
+    inspect_with(Provider::parse(provider)?, uids, inventory, &mut System)
+}
+
+fn inspect_with<B: Backend>(
+    provider: Provider,
+    uids: &str,
+    inventory: &Inventory,
+    backend: &mut B,
+) -> Result<Value> {
+    let mut entries = Vec::new();
+    for uid in selected_uids(uids)? {
+        let policy = identity(provider, uid, inventory)?;
+        let value = read(backend, provider, &policy)?;
+        if value != 0 {
+            entries.push(json!({"uid": policy.uid, "policy": value}));
+        }
+    }
+    Ok(json!({
+        "schema": 1, "ok": true, "provider": provider.name(),
+        "repair_supported": true, "entries": entries,
+    }))
+}
+
 fn execute<B: Backend>(request: Request<'_>, backend: &mut B) -> Result<Value> {
     match request {
-        Request::Inspect(provider, uids) => {
-            let inventory = backend.inventory()?;
-            let mut entries = Vec::new();
-            for uid in uids {
-                let mut policy = identity(provider, uid, &inventory)?;
-                policy.value = read(backend, provider, &policy)?;
-                if policy.value != 0 {
-                    entries.push(json!({"uid": policy.uid, "policy": policy.value}));
-                }
-            }
-            Ok(json!({
-                "schema": 1, "ok": true, "provider": provider.name(),
-                "repair_supported": true, "entries": entries,
-            }))
-        }
         Request::Get(provider, uid) => {
             let inventory = backend.inventory()?;
             let mut policy = identity(provider, uid, &inventory)?;
@@ -482,7 +488,7 @@ mod tests {
     fn rejects_invalid_targets_and_preserves_android_users() {
         assert_eq!(selected_uids(""), Err("no_targets"));
         assert!(matches!(
-            parse_request(&["inspect", "miui_wifi", ""]),
+            inspect("miui_wifi", "", &inventory()),
             Err("no_targets")
         ));
         assert_eq!(selected_uids("110001,10001"), Ok(vec![10001, 110001]));
@@ -753,24 +759,42 @@ mod tests {
     }
 
     #[test]
+    fn scan_shares_one_inventory_but_get_resolves_the_identity_again() {
+        let snapshot = inventory();
+        let mut fake = Fake::new(vec![
+            observed(Provider::Wifi, 1),
+            observed(Provider::Mobile0, 0),
+            observed(Provider::Mobile1, 1),
+            Step::Inventory(Ok(Inventory::new())),
+        ]);
+        for provider in [Provider::Wifi, Provider::Mobile0, Provider::Mobile1] {
+            let result = inspect_with(provider, &UID.to_string(), &snapshot, &mut fake).unwrap();
+            let count = usize::from(provider != Provider::Mobile0);
+            assert_eq!(result["entries"].as_array().unwrap().len(), count);
+        }
+        assert_eq!(
+            execute(Request::Get(Provider::Wifi, UID), &mut fake),
+            Err("identity_conflict")
+        );
+        assert!(fake.steps.is_empty());
+    }
+
+    #[test]
     fn inspect_requires_valid_readback_for_every_selected_uid() {
         let p = Provider::Wifi;
-        let mut fake = Fake::new(vec![Step::Inventory(Ok(inventory())), observed(p, 1)]);
+        let mut fake = Fake::new(vec![observed(p, 1)]);
         assert_eq!(
-            execute(Request::Inspect(p, vec![UID]), &mut fake).unwrap(),
+            inspect_with(p, &UID.to_string(), &inventory(), &mut fake).unwrap(),
             json!({
                 "schema":1,"ok":true,"provider":"miui_wifi","repair_supported":true,"entries":[{"uid":UID,"policy":1}],
             })
         );
-        let mut fake = Fake::new(vec![
-            Step::Inventory(Ok(inventory())),
-            Step::Content(
-                args(&query_command(p, &policy(p))),
-                Ok("No result found.".into()),
-            ),
-        ]);
+        let mut fake = Fake::new(vec![Step::Content(
+            args(&query_command(p, &policy(p))),
+            Ok("No result found.".into()),
+        )]);
         assert_eq!(
-            execute(Request::Inspect(p, vec![UID]), &mut fake),
+            inspect_with(p, &UID.to_string(), &inventory(), &mut fake),
             Err("observation_failed")
         );
     }
