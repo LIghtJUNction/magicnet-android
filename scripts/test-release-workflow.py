@@ -422,13 +422,13 @@ class WorkflowStructureTest(unittest.TestCase):
     def test_source_ci_is_a_read_only_reusable_builder(self):
         text = (WORKFLOWS / "exec.yml").read_text()
         workflow = yaml.safe_load(text)
-        self.assertEqual(set(workflow["jobs"]), {"build"})
+        self.assertEqual(set(workflow["jobs"]), {"build", "browser", "release-gate"})
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertNotIn("RELEASE_TOKEN", text)
         events = workflow.get("on", workflow.get(True))
         self.assertTrue({"push", "pull_request", "workflow_dispatch", "workflow_call"}.issubset(events))
         self.assertTrue({"bump", "release", "prerelease"}.isdisjoint(events["workflow_dispatch"]["inputs"]))
-        self.assertEqual(events["workflow_call"]["outputs"]["artifact_id"]["value"], "${{ jobs.build.outputs.artifact_id }}")
+        self.assertEqual(events["workflow_call"]["outputs"]["artifact_id"]["value"], "${{ jobs.release-gate.outputs.artifact_id }}")
         self.assertEqual(workflow["jobs"]["build"]["outputs"]["artifact_id"], "${{ steps.artifact.outputs.artifact-id }}")
         for mutation in ("git push", "gh pr create", "gh release create", "gh release edit", "git tag"):
             self.assertNotIn(mutation, text)

@@ -293,7 +293,7 @@ class PackageTests(unittest.TestCase):
 class GateTests(unittest.TestCase):
     def test_reusable_artifact_requires_same_checkout_quality_success(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/exec.yml").read_text())
-        self.assertEqual(set(workflow["jobs"]), {"build"})
+        self.assertEqual(set(workflow["jobs"]), {"build", "browser", "release-gate"})
         steps = workflow["jobs"]["build"]["steps"]
         gate = next(s for s in steps if s.get("id") == "release_quality")
         artifact = next(s for s in steps if s.get("id") == "artifact")
@@ -303,7 +303,7 @@ class GateTests(unittest.TestCase):
         self.assertNotIn("if", artifact)
         self.assertEqual(gate["if"], "${{ inputs.release_quality == true }}")
         self.assertNotIn("continue-on-error", gate)
-        self.assertIn("bash scripts/quality-gate.sh all", gate["run"])
+        self.assertIn("for group in rust shell webui-check", gate["run"])
         self.assertIn("diff -u", gate["run"])
         self.assertIn("scripts/stamp-release.py", gate["run"])
         self.assertIn("--verify", gate["run"])

@@ -31,7 +31,7 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertFalse(gate.get('continue-on-error', False))
         self.assertEqual(gate.get('env', {}).get('CI_TEST_FORCE'), '1')
         self.assertGreater(gate['timeout-minutes'], 0)
-        for command in ('set -euo pipefail', 'bash scripts/quality-gate.sh all',
+        for command in ('set -euo pipefail', 'for group in rust shell webui-check',
                         'git submodule status --recursive', 'scripts/stamp-release.py', '--verify'):
             self.assertIn(command, gate['run'])
         for name in ('Prepare release quality dependencies', 'Compile release acceptance test APK'):
@@ -43,7 +43,7 @@ class ReleaseGateTests(unittest.TestCase):
         flow = yaml.safe_load((ROOT / '.github/workflows/exec.yml').read_text())
         android = yaml.safe_load((ROOT / '.github/workflows/android-kernelsu-acceptance.yml').read_text())
         self.assertEqual(flow['permissions'], {'contents': 'read'})
-        self.assertEqual(set(flow['jobs']), {'build'})
+        self.assertEqual(set(flow['jobs']), {'build', 'browser', 'release-gate'})
         inputs = flow.get('on', flow.get(True))['workflow_call']['inputs']
         for name in ('source_sha', 'recipe_sha', 'release_version', 'release_version_code'):
             self.assertEqual(inputs[name]['type'], 'string')
@@ -74,6 +74,32 @@ class ReleaseGateTests(unittest.TestCase):
                          "${{ inputs.source_sha && 'LIghtJUNction/magicnet-android' || github.repository }}")
         self.assertEqual(checkout['with']['ref'], '${{ inputs.source_sha || github.sha }}')
         self.assertFalse(checkout['with']['persist-credentials'])
+
+    def test_parallel_browser_shards_are_mandatory(self):
+        jobs = yaml.safe_load((ROOT / '.github/workflows/exec.yml').read_text())['jobs']
+        browser = jobs['browser']
+        self.assertEqual(browser['strategy']['matrix']['shard'], [1, 2, 3])
+        self.assertFalse(browser['strategy']['fail-fast'])
+        self.assertEqual(browser['if'], jobs['build']['steps'][next(
+            i for i, step in enumerate(jobs['build']['steps']) if step.get('id') == 'release_quality')]['if'])
+        self.assertEqual(browser['steps'][0]['with']['ref'], jobs['build']['steps'][0]['with']['ref'])
+        self.assertFalse(browser['steps'][0]['with']['persist-credentials'])
+        shard = next(step for step in browser['steps'] if step['name'] == 'Run full-suite shard')
+        self.assertEqual(shard['run'], 'npm run test:ui -- --shard="$SHARD/3"')
+        self.assertNotIn('continue-on-error', shard)
+        gate = jobs['release-gate']
+        self.assertEqual(set(gate['needs']), {'build', 'browser'})
+        self.assertEqual(gate['if'], '${{ always() }}')
+        command = gate['steps'][0]['run']
+        for quality in ('true', 'false'):
+            for build in ('success', 'failure', 'cancelled', 'skipped'):
+                for browser_result in ('success', 'failure', 'cancelled', 'skipped'):
+                    result = subprocess.run(['bash', '-c', command], capture_output=True,
+                        env=dict(os.environ, RELEASE_QUALITY=quality, BUILD_RESULT=build,
+                                 BROWSER_RESULT=browser_result, ARTIFACT_ID='123'))
+                    expected = build == 'success' and (quality, browser_result) in (
+                        ('true', 'success'), ('false', 'skipped'))
+                    self.assertEqual(result.returncode == 0, expected)
 
     def test_shared_suite_preserves_all_original_checks(self):
         script = (ROOT / 'scripts/quality-gate.sh').read_text()
