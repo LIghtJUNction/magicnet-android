@@ -1,3 +1,5 @@
+/tmp/magicnet-index-t6meoz4b/format.rs:
+
 use super::*;
 use std::os::unix::fs::symlink;
 
@@ -153,8 +155,79 @@ fn inspection_does_not_create_state_and_private_records_are_durable() {
         0o600
     );
     assert!(saved.public().get("uid").is_none());
-    assert!(result(&saved, true).get("packages").is_none());
-    assert_eq!(result(&saved, true)["effective_system_dns"], "not_probed");
+    let app = App::for_test(root.0.clone());
+    assert!(result(&app, &saved, true).get("packages").is_none());
+    assert_eq!(
+        result(&app, &saved, true)["effective_system_dns"],
+        "not_probed"
+    );
+}
+
+#[test]
+fn automatic_retries_only_known_google_policies_and_keeps_rollback_evidence() {
+    let mut saved = record("applied");
+    saved.policy.packages = vec!["com.google.android.gms".into()];
+    let original_token = saved.policy.candidate();
+    assert_eq!(decide_automatic(&saved, 4), Ok(Decision::Write));
+    assert_eq!(decide_automatic(&saved, 0), Ok(Decision::Noop));
+    assert_eq!(decide_automatic(&saved, 2), Err("policy_conflict"));
+    saved.phase = "prepared";
+    assert_eq!(decide_automatic(&saved, 4), Ok(Decision::Write));
+    assert_eq!(decide_automatic(&saved, 0), Ok(Decision::Complete));
+    assert_eq!(saved.policy.candidate(), original_token);
+    for phase in ["rolled_back", "rollback_prepared"] {
+        saved.phase = phase;
+        assert_eq!(
+            decide_automatic(&saved, 4),
+            Err("automatic_identity_skipped")
+        );
+    }
+    saved.phase = "applied";
+    saved.policy.packages.push("com.example.unrelated".into());
+    assert_eq!(
+        decide_automatic(&saved, 4),
+        Err("automatic_identity_skipped")
+    );
+}
+
+#[test]
+fn an_explicit_rollback_protects_the_identity_even_if_the_restriction_changes() {
+    let mut saved = record("rolled_back");
+    saved.policy.packages = vec!["com.google.android.gms".into()];
+    let mut candidate = saved.policy.clone();
+    candidate.value = 2;
+    assert_ne!(candidate.candidate(), saved.policy.candidate());
+    assert!(rollback_respected(&[saved.clone()], &candidate));
+    candidate.uid += 1;
+    assert!(!rollback_respected(&[saved.clone()], &candidate));
+    candidate.uid = saved.policy.uid;
+    candidate.provider = "android";
+    assert!(!rollback_respected(&[saved.clone()], &candidate));
+    candidate.provider = saved.policy.provider;
+    saved.phase = "applied";
+    assert!(!rollback_respected(&[saved], &candidate));
+}
+
+#[test]
+fn new_vendor_journals_round_trip_and_reject_unknown_bits() {
+    for provider in [
+        "huawei",
+        "samsung_wifi",
+        "samsung_mobile",
+        "miui_wifi",
+        "miui_mobile_0",
+        "miui_mobile_1",
+    ] {
+        let mut saved = record("applied");
+        saved.policy.provider = provider;
+        saved.policy.value = 1;
+        let token = saved.policy.candidate();
+        let decoded = decode(&token, &saved.encode()).unwrap();
+        assert_eq!(decoded.policy.provider, provider);
+        assert_eq!(decoded.policy.allowed_target(), Some(0));
+        saved.policy.value = 8;
+        assert!(decode(&saved.policy.candidate(), &saved.encode()).is_err());
+    }
 }
 
 #[test]

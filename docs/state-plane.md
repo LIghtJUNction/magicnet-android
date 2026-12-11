@@ -243,3 +243,7 @@ not a second public status surface. The only canonical projection is
 revisions, pending activation and failed-revision hold state. It contains no
 patch, node information, credentials or raw errors. MCP and WebUI consume the
 machine interface; private editing explicitly uses `override.inspect`.
+
+## Automatic Google policy guard
+
+The existing connectivity watchdog also drives `.state/machines/network-access-auto.state` when its own deadline is due. This producer owns the file; generic reconciliation must not reset its backoff. Persistent intent is separate at `.config/magicnet/network-access-auto.conf` (`schema=1`, `enabled=0|1`, absent means enabled). The automatic state uses schema-1 bounded tokens, a boot-relative deadline, the latest observation counts and a persisted rotation cursor; it never contains packages or UIDs. The public `network-access.automatic` DTO omits the internal boot token and cursor. The scheduler serializes configuration, reserves a deadline before scans, and settles from framework readback. Explicit rollback records remain private evidence and make that identity ineligible for automatic repair. See [network-access-recovery.md](network-access-recovery.md).

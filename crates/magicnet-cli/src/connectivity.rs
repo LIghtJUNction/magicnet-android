@@ -1,3 +1,5 @@
+/tmp/magicnet-index-t6meoz4b/format.rs:
+
 //! Low-frequency end-to-end probes, with one persisted retry budget per boot.
 //! Status readers never perform an Internet probe or a recovery operation.
 
@@ -73,14 +75,14 @@ impl Drop for CancellationGuard {
 }
 
 #[derive(Clone, Debug, Default)]
-struct Clock {
-    boot: String,
-    uptime: u64,
-    epoch: u64,
+pub(crate) struct Clock {
+    pub(crate) boot: String,
+    pub(crate) uptime: u64,
+    pub(crate) epoch: u64,
 }
 
 impl Clock {
-    fn now() -> Result<Self, String> {
+    pub(crate) fn now() -> Result<Self, String> {
         let mut stamp = libc::timespec {
             tv_sec: 0,
             tv_nsec: 0,
@@ -720,6 +722,13 @@ fn tick_mode(app: &App, manual: bool) -> Result<(), String> {
         };
     };
     let clock = Clock::now()?;
+    if cfg!(target_os = "android") && !manual && !cancelled() {
+        // The guard owns its deadline and only checks liveness when due. An
+        // unsupported vendor adapter cannot prevent connectivity supervision.
+        let _ = crate::network_access::automatic::tick(app, &clock, || {
+            !disabled(app) && live(app).is_ok_and(|running| running)
+        });
+    }
     let mut state = State::read(app, &clock);
     let request_generation = requests::generation(app, &clock)?;
     let pending_request = requests::pending(&state, request_generation);

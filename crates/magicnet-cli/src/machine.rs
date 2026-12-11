@@ -47,6 +47,7 @@ const MACHINE_COMMANDS: &[&str] = &[
     "network.preflight",
     "network-access.status",
     "network-access.inspect",
+    "network-access.automatic",
     "network-access.check",
     "network-access.repair",
     "network-access.reapply",
@@ -145,7 +146,7 @@ fn machine_value(app: &App, command: &[&str]) -> Result<Value, MachineError> {
         ["network-access", rest @ ..]
             if matches!(
                 rest.first(),
-                Some(&("check" | "repair" | "reapply" | "rollback"))
+                Some(&("check" | "repair" | "reapply" | "rollback" | "automatic"))
             ) =>
         {
             crate::network_access::action(app, rest)
@@ -276,18 +277,20 @@ fn capabilities_value() -> Value {
                 "bounded_selector_failover",
                 "manual_connectivity_check",
                 "bounded_tun_auto_route_recovery",
+                "automatic_google_network_recovery",
                 "additive_routing_overlay"
             ],
             "private_commands": ["sub.inspect", "wifi.inspect", "override.inspect", "network-access.inspect", "app.inspect"],
             "json_flag_positions": ["prefix", "suffix"],
             "read_only": false,
             "mutation_commands": ["override.preview", "override.set", "override.reset", "override.apply",
-                "network-access.repair", "network-access.reapply", "network-access.rollback",
+                "network-access.repair", "network-access.reapply", "network-access.rollback", "network-access.automatic",
                 "module-update.check", "module-update.install", "support.export"],
             "support_export": {"requires_write":true, "state_effect":"export-only", "fresh_network_probe":false},
             "module_update_source": "official-stable-github-release",
             "module_update_install": "detached-worker-staged-reboot-required",
             "network_access_confirmation": "candidate-and-confirm-flag",
+            "network_access_automatic_confirmation": "on-or-off-and-confirm-flag",
             "override_patch_format": "json-merge-patch",
             "routing_overlay_key": crate::routing_overlay::KEY,
             "routing_overlay_schema": 1,
@@ -930,6 +933,7 @@ mod tests {
             .iter()
             .any(|command| command == "connectivity.status"));
         assert!(commands.iter().any(|command| command == "support.export"));
+        assert!(commands.iter().any(|command| command == "network-access.automatic"));
         assert!(!commands
             .iter()
             .any(|command| command == "connectivity.tick"));
@@ -947,6 +951,27 @@ mod tests {
         assert!(!mutations
             .iter()
             .any(|command| command == "connectivity.status"));
+    }
+
+    #[test]
+    fn automatic_network_status_is_read_only_and_configuration_requires_explicit_intent() {
+        let (root, app) = fixture();
+        let result = machine_value(&app, &["network-access", "automatic"]).unwrap();
+        assert_eq!(result["command"], "network-access.automatic");
+        assert_eq!(result["data"]["enabled"], true);
+        assert_eq!(result["data"]["phase"], "waiting");
+        assert_eq!(result["data"]["schedule_seconds"], serde_json::json!([60, 300, 900, 3600, 21600]));
+        for request in [
+            vec!["network-access", "automatic", "on"],
+            vec!["network-access", "automatic", "off"],
+            vec!["network-access", "automatic", "unknown", "--confirm"],
+            vec!["network-access", "automatic", "on", "--confirm", "extra"],
+        ] {
+            assert_eq!(machine_value(&app, &request).unwrap_err().code, "invalid_request");
+        }
+        assert!(!root.join(".state").exists());
+        assert!(!root.join(".config/magicnet/network-access-auto.conf").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

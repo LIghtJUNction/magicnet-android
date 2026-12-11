@@ -18,11 +18,198 @@ public final class NetworkPolicyBridge {
     }
 
     static Method setter(Class<?> api) {
+        return setter(api, "setUidPolicy", int.class);
+    }
+
+    static Method setter(Class<?> api, String name, Class<?> valueType) {
         try {
-            Method method = api.getMethod("setUidPolicy", int.class, int.class);
+            Method method = api.getMethod(name, int.class, valueType);
             return method.getReturnType() == void.class ? method : null;
         } catch (NoSuchMethodException e) {
             return null;
+        }
+    }
+
+    static Object networkPolicyManager() throws Exception {
+        Class<?> services = Class.forName("android.os.ServiceManager");
+        Object binder = services.getMethod("getService", String.class).invoke(null, "netpolicy");
+        if (binder == null) throw new IllegalStateException("service_unavailable");
+        Object manager = Class.forName("android.net.INetworkPolicyManager$Stub")
+                .getMethod("asInterface", Class.forName("android.os.IBinder")).invoke(null, binder);
+        if (manager == null) throw new IllegalStateException("service_unavailable");
+        return manager;
+    }
+
+    static Method getter(Class<?> api, String name, Class<?> resultType) throws Exception {
+        Method method = api.getMethod(name, int.class);
+        if (method.getReturnType() != resultType) throw new NoSuchMethodException();
+        return method;
+    }
+
+    static int[] selectedUids(String input) {
+        if (input.isEmpty()) return new int[0];
+        String[] values = input.split(",", -1);
+        if (values.length > 128) throw new NumberFormatException();
+        int[] result = new int[values.length];
+        for (int i = 0; i < values.length; i++) {
+            if (!values[i].matches("[0-9]{1,10}")) throw new NumberFormatException();
+            result[i] = Integer.parseInt(values[i]);
+            if (!appUid(result[i])) throw new NumberFormatException();
+        }
+        Arrays.sort(result);
+        for (int i = 1; i < result.length; i++) {
+            if (result[i - 1] == result[i]) throw new NumberFormatException();
+        }
+        return result;
+    }
+
+    abstract static class SelectedProvider implements Provider {
+        final int[] uids;
+
+        SelectedProvider(int[] uids) { this.uids = uids.clone(); }
+
+        public Map<Integer, Integer> snapshot() throws Exception {
+            Map<Integer, Integer> values = new TreeMap<>();
+            for (int uid : uids) {
+                int value = policy(uid);
+                if (value < 0) throw new IllegalStateException("unknown_schema");
+                if (value != 0) values.put(uid, value);
+            }
+            return values;
+        }
+    }
+
+    static final class HuaweiProvider extends SelectedProvider {
+        final Object manager;
+        final Object binder;
+        final int readTransaction;
+        final Method obtainParcel;
+        final Method writeInt;
+        final Method transact;
+        final Method dataSize;
+        final Method dataPosition;
+        final Method readInt;
+        final Method recycle;
+        final Method write;
+
+        HuaweiProvider(int[] uids) throws Exception {
+            super(uids);
+            Class<?> type = Class.forName("android.net.HwNetworkPolicyManager");
+            String[] flags = {"POLICY_HW_RESTRICT_MOBILE", "POLICY_HW_RESTRICT_WIFI",
+                              "POLICY_HW_RESTRICT_ROAMING_MOBILE"};
+            for (int i = 0; i < flags.length; i++) {
+                Object value;
+                try { value = type.getField(flags[i]).get(null); }
+                catch (NoSuchFieldException e) { throw new NoSuchMethodException(); }
+                if (!Integer.valueOf(1 << i).equals(value)) throw new NoSuchMethodException();
+            }
+            getter(type, "getHwUidPolicy", int.class);
+            write = setter(type, "setHwUidPolicy", int.class);
+            // The vendor wrapper ignores transact(false) and reads an int from
+            // the reply regardless of its size. Use the device's named protocol
+            // constant and require an actual single-int reply, never a guessed
+            // transaction number or an empty Parcel interpreted as policy zero.
+            Object transaction;
+            try { transaction = type.getField("TRANSCODE_GET_HWUIDPOLICY").get(null); }
+            catch (NoSuchFieldException e) { throw new NoSuchMethodException(); }
+            if (!(transaction instanceof Integer) || (Integer) transaction <= 0) {
+                throw new NoSuchMethodException();
+            }
+            readTransaction = (Integer) transaction;
+            Class<?> parcel = Class.forName("android.os.Parcel");
+            Class<?> binderType = Class.forName("android.os.IBinder");
+            obtainParcel = parcel.getMethod("obtain");
+            writeInt = parcel.getMethod("writeInt", int.class);
+            transact = binderType.getMethod("transact", int.class, parcel, parcel, int.class);
+            dataSize = parcel.getMethod("dataSize");
+            dataPosition = parcel.getMethod("dataPosition");
+            readInt = parcel.getMethod("readInt");
+            recycle = parcel.getMethod("recycle");
+            if (obtainParcel.getReturnType() != parcel || writeInt.getReturnType() != void.class
+                    || transact.getReturnType() != boolean.class
+                    || dataSize.getReturnType() != int.class || dataPosition.getReturnType() != int.class
+                    || readInt.getReturnType() != int.class || recycle.getReturnType() != void.class) {
+                throw new NoSuchMethodException();
+            }
+            Class<?> looper = Class.forName("android.os.Looper");
+            if (looper.getMethod("myLooper").invoke(null) == null) {
+                looper.getMethod("prepare").invoke(null);
+            }
+            Class<?> thread = Class.forName("android.app.ActivityThread");
+            Object current = thread.getMethod("currentActivityThread").invoke(null);
+            if (current == null) current = thread.getMethod("systemMain").invoke(null);
+            if (current == null) throw new IllegalStateException("service_unavailable");
+            Object context = thread.getMethod("getSystemContext").invoke(current);
+            manager = type.getMethod("from", Class.forName("android.content.Context"))
+                    .invoke(null, context);
+            if (!type.isInstance(manager)) throw new IllegalStateException("service_unavailable");
+            try { binder = type.getField("mNetworkPolicyManagerService").get(manager); }
+            catch (NoSuchFieldException e) { throw new NoSuchMethodException(); }
+            if (!binderType.isInstance(binder)) throw new IllegalStateException("service_unavailable");
+        }
+
+        public int policy(int uid) throws Exception {
+            Object request = obtainParcel.invoke(null);
+            Object reply = null;
+            try {
+                reply = obtainParcel.invoke(null);
+                if (request == null || reply == null) throw new IllegalStateException("observation_failed");
+                writeInt.invoke(request, uid);
+                Object accepted = transact.invoke(binder, readTransaction, request, reply, 0);
+                if (!Boolean.TRUE.equals(accepted)
+                        || !Integer.valueOf(Integer.BYTES).equals(dataSize.invoke(reply))
+                        || !Integer.valueOf(0).equals(dataPosition.invoke(reply))) {
+                    throw new IllegalStateException("observation_failed");
+                }
+                Object value = readInt.invoke(reply);
+                if (!(value instanceof Integer) || (Integer) value < 0) {
+                    throw new IllegalStateException("unknown_schema");
+                }
+                return (Integer) value;
+            } finally {
+                try {
+                    if (reply != null) recycle.invoke(reply);
+                } finally {
+                    if (request != null) recycle.invoke(request);
+                }
+            }
+        }
+
+        public boolean writable() { return write != null; }
+
+        public void set(int uid, int value) throws Exception {
+            if (write == null) throw new NoSuchMethodException();
+            write.invoke(manager, uid, value);
+        }
+    }
+
+    static final class SamsungProvider extends SelectedProvider {
+        final Object manager;
+        final Method read;
+        final Method write;
+
+        SamsungProvider(int[] uids, boolean wifi) throws Exception {
+            super(uids);
+            Class<?> type = Class.forName("android.net.INetworkPolicyManager");
+            String suffix = wifi ? "Wifi" : "MobileData";
+            // Use the Binder interface. The Samsung public wrapper converts a
+            // failed read into true, which would incorrectly claim access.
+            read = getter(type, "getFirewallRule" + suffix, boolean.class);
+            write = setter(type, "setFirewallRule" + suffix, boolean.class);
+            manager = networkPolicyManager();
+        }
+
+        public int policy(int uid) throws Exception {
+            Object value = read.invoke(manager, uid);
+            if (!(value instanceof Boolean)) throw new IllegalStateException("unknown_schema");
+            return (Boolean) value ? 0 : 1;
+        }
+
+        public boolean writable() { return write != null; }
+
+        public void set(int uid, int value) throws Exception {
+            if (write == null) throw new NoSuchMethodException();
+            write.invoke(manager, uid, value == 0);
         }
     }
 
@@ -149,6 +336,8 @@ public final class NetworkPolicyBridge {
         if (provider.equals("oplus") && (value == 1 || value == 2 || value == 4)) return 0;
         // Preserve ALLOW_METERED_BACKGROUND. Unknown flags never get erased.
         if (provider.equals("android") && (value == 1 || value == 5)) return value & ~1;
+        if (provider.equals("huawei") && value >= 1 && value <= 7) return 0;
+        if ((provider.equals("samsung_wifi") || provider.equals("samsung_mobile")) && value == 1) return 0;
         return -1;
     }
 
@@ -212,13 +401,17 @@ public final class NetworkPolicyBridge {
     public static void main(String[] args) {
         String result;
         try {
-            boolean inspect = args.length == 2 && args[0].equals("inspect");
+            boolean inspect = (args.length == 2 || args.length == 3) && args[0].equals("inspect");
             boolean get = args.length == 3 && args[0].equals("get");
             boolean change = args.length == 6 && args[0].equals("change");
+            boolean selected = args.length > 1 && (args[1].equals("huawei")
+                    || args[1].equals("samsung_wifi") || args[1].equals("samsung_mobile"));
             if (!(inspect || get || change)
-                    || !(args[1].equals("oplus") || args[1].equals("android"))) {
+                    || !(args[1].equals("oplus") || args[1].equals("android") || selected)
+                    || (inspect && ((selected && args.length != 3) || (!selected && args.length != 2)))) {
                 result = error("invalid_request");
             } else {
+                int[] uids = selected && inspect ? selectedUids(args[2]) : new int[0];
                 boolean rootAuthorized = false;
                 if (change) {
                     Object caller = Class.forName("android.os.Process").getMethod("myUid").invoke(null);
@@ -242,7 +435,13 @@ public final class NetworkPolicyBridge {
                         }
                     }
                 }
-                Provider backend = args[1].equals("oplus") ? new OplusProvider() : new AndroidProvider();
+                Provider backend;
+                switch (args[1]) {
+                    case "oplus": backend = new OplusProvider(); break;
+                    case "android": backend = new AndroidProvider(); break;
+                    case "huawei": backend = new HuaweiProvider(uids); break;
+                    default: backend = new SamsungProvider(uids, args[1].equals("samsung_wifi"));
+                }
                 if (inspect) {
                     result = inspect(args[1], backend);
                 } else if (get) {

@@ -87,6 +87,7 @@ network.status
 network.preflight
 network-access.status
 network-access.inspect
+network-access.automatic
 network-access.check
 network-access.repair
 network-access.reapply
@@ -437,6 +438,9 @@ as private device metadata; do not include it in public support bundles.
 
 The Android provider covers explicitly rejected metered-background policies.
 The Oplus provider enumerates the platform networking-control policy list.
+Huawei, Samsung Wi-Fi/mobile, and MIUI Wi-Fi/SIM adapters are capability-probed
+against the installed framework. Targeted adapters inspect only the known Google
+identities; MIUI package-based rules require an unshared UID.
 An absent API is `unsupported`; a failed query, missing bridge or malformed
 response is `unknown`, with a null provider count. `known_restriction_count`
 counts only successfully observed entries, not a complete-device verdict.
@@ -466,10 +470,46 @@ closed. Framework setters cannot eliminate races with other policy writers.
 WebUI's Play recovery inspector keeps package identities in page memory and uses
 redacted command previews, outside public output/support captures. It negotiates
 capabilities and displays the full shared identity before confirmation. MCP's
-existing network-access tools remain read-only. No boot-time or polling mutation
-is introduced. Configured readback does not prove app DNS, login or download
+existing network-access tools remain read-only. The separately configured Google
+guard may repair known restrictions from the existing connectivity watchdog.
+Configured readback does not prove app DNS, login or download
 success; controller reapplication and cross-OEM acceptance remain in
 [issue #329](https://github.com/LIghtJUNction/MagicNet/issues/329).
+
+### Automatic Google network recovery
+
+`cli --json network-access automatic` returns saved state without a platform or
+network probe. `automatic on --confirm` and `automatic off --confirm` change only
+the future scheduling intent and use the same `network-access.automatic`
+envelope. Extra arguments or missing confirmation are rejected. Capabilities
+lists the command, the `automatic_google_network_recovery` feature and the
+`on-or-off-and-confirm-flag` confirmation contract. The command is a possible
+mutation only when the explicit configuration arguments are present.
+
+The DTO contains nullable `enabled`, `phase` (`waiting`, `clear`, `repaired`,
+`partial`, `unknown`, `disabled`), nullable `next_check_seconds` and
+`last_checked_at`, and nonnegative `checked_provider_count`, `restricted_count`,
+`repaired_count`, `skipped_count`. Repaired count never exceeds restricted count.
+`schedule_seconds` is `[60,300,900,3600,21600]`; these are successive intervals,
+not cumulative startup timestamps. Checks begin due on a new boot, are served
+by the existing minute watchdog, and settle at six hours. A newly observed
+restriction after a clear result gets one faster confirmation sequence;
+persistent restrictions and observation failures still back off.
+
+Intent is `.config/magicnet/network-access-auto.conf` (`schema=1`, `enabled=1|0`),
+defaulting to on when absent. Public canonical state is
+`.state/machines/network-access-auto.state`. Both use bounded, validated files;
+the scheduler publishes a deadline before work and serializes configuration
+with scans. Boot time drives deadlines, so wall-clock corrections cannot start
+a tight loop. Invalid or unreadable intent never permits a policy write.
+Turning off does not revert previous repairs or erase rollback evidence.
+
+Automatic eligibility requires every package in the UID to belong to the exact
+Google allowlist in [network-access-recovery.md](network-access-recovery.md).
+Unknown flags, changed identities and explicit rollback records are skipped.
+Only a fresh identity check, matching policy and verified write/readback count
+as a repair. Public state contains counts and normalized tokens, never UID or
+package lists. `clear` refers only to the policies the available adapters read.
 
 ## Tailscale lifecycle observation
 

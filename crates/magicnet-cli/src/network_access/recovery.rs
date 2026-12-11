@@ -1,5 +1,7 @@
-//! Explicit, per-identity recovery. The private journal is evidence for rollback,
-//! not an instruction to keep overriding Android or a user's firewall choices.
+/tmp/magicnet-index-t6meoz4b/format.rs:
+
+//! Per-identity recovery with durable rollback evidence. Automatic retries require
+//! the separate Google-only guard; an explicit rollback always takes precedence.
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
@@ -9,14 +11,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-use super::{bridge, collect, package_inventory, valid_package, Policy};
+use super::{
+    bridge, collect, google_packages, package_inventory, provider_name, valid_package, Policy,
+};
 use crate::App;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const MAX_RECORD: u64 = 65536;
 const MAX_RECORDS: usize = 128;
 
-struct Lock(File);
+pub(super) struct Lock(File);
 impl Drop for Lock {
     fn drop(&mut self) {
         unsafe {
@@ -59,11 +63,10 @@ fn decode(token: &str, value: &Value) -> Result<Record> {
     if !valid_token(token) || value["schema"] != 1 {
         return Err("invalid_recovery_record");
     }
-    let provider = match value["provider"].as_str() {
-        Some("oplus") => "oplus",
-        Some("android") => "android",
-        _ => return Err("invalid_recovery_record"),
-    };
+    let provider = value["provider"]
+        .as_str()
+        .and_then(provider_name)
+        .ok_or("invalid_recovery_record")?;
     let number = |key: &str| {
         value[key]
             .as_u64()
@@ -148,6 +151,10 @@ fn private_file(meta: &fs::Metadata) -> bool {
 }
 
 fn lock(dir: &Path) -> Result<Lock> {
+    named_lock(dir, ".lock")
+}
+
+fn named_lock(dir: &Path, name: &str) -> Result<Lock> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -155,7 +162,7 @@ fn lock(dir: &Path) -> Result<Lock> {
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(dir.join(".lock"))
+        .open(dir.join(name))
         .map_err(|_| "recovery_io")?;
     if !private_file(&file.metadata().map_err(|_| "recovery_io")?) {
         return Err("recovery_unsafe");
@@ -164,6 +171,11 @@ fn lock(dir: &Path) -> Result<Lock> {
         return Err("recovery_busy");
     }
     Ok(Lock(file))
+}
+
+pub(super) fn scheduler_lock(app: &App) -> Result<Lock> {
+    let dir = directory(&app.moddir, true)?.ok_or("recovery_io")?;
+    named_lock(&dir, ".automatic-lock")
 }
 
 fn read(dir: &Path, token: &str) -> Result<Option<Record>> {
@@ -316,12 +328,130 @@ fn decide_reapply(record: &Record, current: u32) -> Result<Decision> {
     }
 }
 
-fn result(record: &Record, changed: bool) -> Value {
+fn decide_automatic(record: &Record, current: u32) -> Result<Decision> {
+    if !google_packages(&record.policy.packages)
+        || matches!(record.phase, "rolled_back" | "rollback_prepared")
+    {
+        return Err("automatic_identity_skipped");
+    }
+    match record.phase {
+        "new" | "prepared" | "applied" => {
+            if current == record.policy.value {
+                Ok(Decision::Write)
+            } else if Some(current) == record.policy.allowed_target() {
+                Ok(if record.phase == "applied" {
+                    Decision::Noop
+                } else {
+                    Decision::Complete
+                })
+            } else {
+                Err("policy_conflict")
+            }
+        }
+        _ => Err("invalid_recovery_record"),
+    }
+}
+
+fn rollback_respected(records: &[Record], policy: &Policy) -> bool {
+    records.iter().any(|record| {
+        matches!(record.phase, "rolled_back" | "rollback_prepared")
+            && record.policy.provider == policy.provider
+            && record.policy.uid == policy.uid
+            && record.policy.packages == policy.packages
+    })
+}
+
+pub(super) fn automatic(app: &App, policy: &Policy) -> Result<()> {
+    if unsafe { libc::geteuid() } != 0 {
+        return Err("permission_denied");
+    }
+    if !google_packages(&policy.packages) || !policy.writable || policy.allowed_target().is_none() {
+        return Err("automatic_identity_skipped");
+    }
+    let dir = directory(&app.moddir, true)?.ok_or("recovery_io")?;
+    let _lock = lock(&dir)?;
+    let records = scan(&dir)?;
+    if rollback_respected(&records, policy) {
+        return Err("automatic_identity_skipped");
+    }
+    let mut record = match read(&dir, &policy.candidate())? {
+        Some(record) => record,
+        None if records.len() >= MAX_RECORDS => return Err("recovery_limit"),
+        None => Record {
+            policy: policy.clone(),
+            phase: "new",
+        },
+    };
+    let (current, writable) = live(app, &record.policy)?;
+    let decision = decide_automatic(&record, current)?;
+    apply_record(
+        app,
+        &dir,
+        &mut record,
+        current,
+        writable,
+        decision,
+        false,
+        true,
+    )
+    .map(|_| ())
+}
+
+pub(super) fn reconcile_automatic(app: &App, cursor: u64) -> Result<()> {
+    let Some(dir) = directory(&app.moddir, false)? else {
+        return Ok(());
+    };
+    let _lock = lock(&dir)?;
+    let records = scan(&dir)?;
+    let mut pending = records
+        .iter()
+        .filter(|record| {
+            record.phase == "prepared"
+                && google_packages(&record.policy.packages)
+                && !rollback_respected(&records, &record.policy)
+        })
+        .collect::<Vec<_>>();
+    if !pending.is_empty() {
+        let offset = (cursor % pending.len() as u64) as usize;
+        pending.rotate_left(offset);
+    }
+    let mut uncertain = false;
+    for (index, record) in pending.into_iter().enumerate() {
+        // Only finish known writes, with a small per-tick budget. If the original
+        // restriction remains, the normal candidate path performs its own CAS.
+        if index >= 2 || super::policy_timeout().is_err() {
+            return Err("observation_budget");
+        }
+        let (current, _) = match live(app, &record.policy) {
+            Ok(value) => value,
+            Err(_) => {
+                uncertain = true;
+                continue;
+            }
+        };
+        if Some(current) == record.policy.allowed_target() {
+            let mut completed = record.clone();
+            completed.phase = "applied";
+            save(&dir, &completed)?;
+        } else if current != record.policy.value {
+            uncertain = true;
+        }
+    }
+    if uncertain {
+        Err("policy_conflict")
+    } else {
+        Ok(())
+    }
+}
+
+fn result(app: &App, record: &Record, changed: bool) -> Value {
     json!({
         "candidate":record.policy.candidate(), "recorded_phase":record.phase,
         "changed":changed, "configured_verified":true,
         "rollback_available":record.phase != "rolled_back",
-        "effective_system_dns":"not_probed", "automatic_reapply":false,
+        "effective_system_dns":"not_probed", "automatic_reapply":
+            google_packages(&record.policy.packages) && record.phase == "applied"
+                && super::automatic::status(app)["enabled"] == true,
     })
 }
 
@@ -364,8 +494,31 @@ pub(super) fn mutate(app: &App, token: &str, rollback: bool, reapply: bool) -> R
     } else {
         decide(&record, current, rollback)?
     };
+    apply_record(
+        app,
+        &dir,
+        &mut record,
+        current,
+        writable,
+        decision,
+        rollback,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_record(
+    app: &App,
+    dir: &Path,
+    record: &mut Record,
+    current: u32,
+    writable: bool,
+    decision: Decision,
+    rollback: bool,
+    automatic: bool,
+) -> Result<Value> {
     if decision == Decision::Noop {
-        return Ok(result(&record, false));
+        return Ok(result(app, record, false));
     }
     if decision == Decision::Write {
         if !writable {
@@ -377,7 +530,10 @@ pub(super) fn mutate(app: &App, token: &str, rollback: bool, reapply: bool) -> R
             "prepared"
         };
         // Durable write-ahead record precedes every framework change. Failures retain it.
-        save(&dir, &record)?;
+        save(dir, record)?;
+        if automatic && crate::connectivity::cancelled() {
+            return Err("automatic_cancelled");
+        }
         let target = if rollback {
             record.policy.value
         } else {
@@ -407,8 +563,8 @@ pub(super) fn mutate(app: &App, token: &str, rollback: bool, reapply: bool) -> R
         }
     }
     record.phase = if rollback { "rolled_back" } else { "applied" };
-    save(&dir, &record)?;
-    Ok(result(&record, decision == Decision::Write))
+    save(dir, record)?;
+    Ok(result(app, record, decision == Decision::Write))
 }
 
 pub(super) fn check(app: &App, token: &str) -> Result<Value> {
@@ -428,7 +584,9 @@ pub(super) fn check(app: &App, token: &str) -> Result<Value> {
     Ok(json!({
         "candidate":token, "recorded_phase":record.phase, "observed_policy":observed,
         "restriction_reapplied":record.phase == "applied" && current == record.policy.value,
-        "effective_system_dns":"not_probed", "automatic_reapply":false,
+        "effective_system_dns":"not_probed", "automatic_reapply":
+            google_packages(&record.policy.packages) && record.phase == "applied"
+                && super::automatic::status(app)["enabled"] == true,
     }))
 }
 
@@ -440,7 +598,7 @@ pub(super) fn summary(app: &App, private: bool) -> Value {
             let mut value = json!({
                 "status":"observed", "record_count":records.len(),
                 "pending_count":records.iter().filter(|r| matches!(r.phase, "prepared" | "rollback_prepared")).count(),
-                "live_policy":"not_probed", "automatic_reapply":false,
+                "live_policy":"not_probed", "automatic_reapply":super::automatic::status(app)["enabled"] == true,
             });
             if private {
                 value["records"] = records.iter().map(Record::public).collect();
