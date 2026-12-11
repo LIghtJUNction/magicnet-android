@@ -116,6 +116,25 @@ done <<'MARKS'
 4294967295|4294967295
 MARKS
 
+# Missing/numeric-zero/string-zero dialer marks inherit route.default_mark in
+# the core. Preserve that fallback, but never merge it into an explicit mark.
+jq '.route.default_mark = "0x20"
+  | .outbounds[1].routing_mark = "0"
+  | .dns.servers += [
+      {type:"udp",tag:"default-missing",server:"192.0.2.57"},
+      {type:"udp",tag:"default-zero",server:"192.0.2.58",routing_mark:0},
+      {type:"udp",tag:"default-string-zero",server:"192.0.2.59",routing_mark:"0"}]' \
+  "$WORK/provider.json" >"$TEST_CONFIG"
+magicnet_singbox_apply_dns_socket_mark
+jq -e '.route.default_mark == "0x20" and .dns.servers[0].routing_mark == 1073741831
+  and all(.dns.servers[5:][]; .routing_mark == 1073741856)
+  and .outbounds[0].routing_mark == 1073741858
+  and .outbounds[1].routing_mark == 1073741856' "$TEST_CONFIG" >/dev/null \
+  || fail 'DNS socket boundary lost inherited marks or mixed an explicit mark with the default'
+cp "$TEST_CONFIG" "$WORK/inherited-once.json"
+magicnet_singbox_apply_dns_socket_mark
+cmp -s "$TEST_CONFIG" "$WORK/inherited-once.json" || fail 'inherited marks were not idempotent'
+
 # Invalid marks fail before publication and preserve the previous bytes.
 for invalid in '-1' '4294967296' '"0xGG"' '"09"' '"1__2"' '"0x__1"' '"0x1_"' '"1_"' '"0_o1"' '"+1"'; do
     jq --argjson invalid "$invalid" '.dns.servers[0].routing_mark = $invalid' "$WORK/provider.json" >"$TEST_CONFIG"

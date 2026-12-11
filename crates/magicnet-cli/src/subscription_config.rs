@@ -261,15 +261,26 @@ fn prepare(mut source: Value, current: &Value) -> Result<Value, String> {
 
 const DNS_SOCKET_MARK: u32 = 0x4000_0000;
 
-fn marked(value: Option<&Value>) -> Result<Value, String> {
-    let mark = match value {
-        None => 0,
+fn routing_mark(value: Option<&Value>) -> Result<u32, String> {
+    match value {
+        None => Ok(0),
         Some(Value::Number(number)) => number
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
-            .ok_or("Invalid DNS socket routing mark")?,
-        Some(Value::String(text)) => parse_mark(text)?,
-        _ => return Err("Invalid DNS socket routing mark".into()),
+            .ok_or_else(|| "Invalid DNS socket routing mark".to_string()),
+        Some(Value::String(text)) => parse_mark(text),
+        _ => Err("Invalid DNS socket routing mark".into()),
+    }
+}
+
+fn marked(value: Option<&Value>, default_mark: u32) -> Result<Value, String> {
+    let explicit = routing_mark(value)?;
+    // The core inherits route.default_mark only when the concrete mark is 0.
+    // An explicit nonzero mark takes precedence; never combine its low bits.
+    let mark = if explicit == 0 {
+        default_mark
+    } else {
+        explicit
     };
     Ok(json!(mark | DNS_SOCKET_MARK))
 }
@@ -309,6 +320,7 @@ fn parse_mark(text: &str) -> Result<u32, String> {
 /// through a group. The reserved high bit prevents Android DNS capture loops;
 /// provider-selected low bits and all DNS/business rules remain unchanged.
 pub(crate) fn normalize_provider_dns(config: &mut Value) -> Result<(), String> {
+    let default_mark = routing_mark(config.pointer("/route/default_mark"))?;
     let mut pending = Vec::new();
     if let Some(servers) = config
         .pointer_mut("/dns/servers")
@@ -323,7 +335,7 @@ pub(crate) fn normalize_provider_dns(config: &mut Value) -> Result<(), String> {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             if detour.is_empty() {
-                server["routing_mark"] = marked(server.get("routing_mark"))?;
+                server["routing_mark"] = marked(server.get("routing_mark"), default_mark)?;
             } else {
                 pending.push(detour.to_owned());
             }
@@ -344,7 +356,9 @@ pub(crate) fn normalize_provider_dns(config: &mut Value) -> Result<(), String> {
             continue;
         };
         match outbound["type"].as_str() {
-            Some("direct") => outbound["routing_mark"] = marked(outbound.get("routing_mark"))?,
+            Some("direct") => {
+                outbound["routing_mark"] = marked(outbound.get("routing_mark"), default_mark)?
+            }
             Some("selector" | "urltest") => {
                 if let Some(members) = outbound["outbounds"].as_array() {
                     pending.extend(members.iter().filter_map(Value::as_str).map(str::to_owned));
@@ -452,6 +466,35 @@ mod tests {
     }
 
     #[test]
+    fn dns_socket_marks_inherit_default_only_for_zero_and_remain_idempotent() {
+        let mut config = json!({
+            "route":{"default_mark":"0x20","rules":[]},
+            "dns":{"servers":[
+                {"type":"udp","tag":"missing","server":"192.0.2.1"},
+                {"type":"udp","tag":"zero","server":"192.0.2.2","routing_mark":0},
+                {"type":"udp","tag":"string-zero","server":"192.0.2.3","routing_mark":"0"},
+                {"type":"udp","tag":"explicit","server":"192.0.2.4","routing_mark":7},
+                {"type":"udp","tag":"detoured","server":"192.0.2.5","detour":"Local"}
+            ]},
+            "outbounds":[{"type":"direct","tag":"Local","routing_mark":"0"}]
+        });
+        normalize_provider_dns(&mut config).unwrap();
+        for index in 0..3 {
+            assert_eq!(
+                config["dns"]["servers"][index]["routing_mark"],
+                0x4000_0020_u32
+            );
+        }
+        assert_eq!(config["dns"]["servers"][3]["routing_mark"], 0x4000_0007_u32);
+        assert!(config["dns"]["servers"][4].get("routing_mark").is_none());
+        assert_eq!(config["outbounds"][0]["routing_mark"], 0x4000_0020_u32);
+        assert_eq!(config["route"]["default_mark"], "0x20");
+        let once = config.clone();
+        normalize_provider_dns(&mut config).unwrap();
+        assert_eq!(config, once);
+    }
+
+    #[test]
     fn dns_socket_marks_follow_direct_detours_and_preserve_low_bits() {
         let mut config = json!({"dns":{"servers":[
             {"tag":"plain","type":"udp","server":"192.0.2.1","routing_mark":7},
@@ -481,7 +524,7 @@ mod tests {
             json!("0x100000000"),
             json!(null),
         ] {
-            assert!(marked(Some(&invalid)).is_err());
+            assert!(marked(Some(&invalid), 0).is_err());
         }
     }
 

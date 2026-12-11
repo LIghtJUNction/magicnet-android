@@ -21,8 +21,9 @@ def mark_number:
   | if . == floor and . >= 0 and . <= 4294967295 then .
     else error("invalid routing mark") end;
 def has_dns_mark: mark_number | ((. / $dns_capture_singbox_mark | floor) % 2) == 1;
-def with_dns_mark:
-  mark_number | if has_dns_mark then . else . + $dns_capture_singbox_mark end;
+def effective_mark($default): mark_number | if . == 0 then $default else . end;
+def with_dns_mark($default):
+  effective_mark($default) | if has_dns_mark then . else . + $dns_capture_singbox_mark end;
 def direct_dns_tags($root):
   (($root.outbounds // []) | map(select(.tag | type == "string")) | INDEX(.tag)) as $outbounds
   | {pending:[($root.dns.servers // [])[]? | select(.type == "udp" and (.detour // "") != "") | .detour],
@@ -39,21 +40,22 @@ def direct_dns_tags($root):
         end)
   | .direct | unique;
 . as $root | direct_dns_tags($root) as $direct
+| ($root.route.default_mark | mark_number) as $default
 | if $operation == "apply" then
     (if (.dns.servers | type) == "array" then
        .dns.servers |= map(
          if .type == "udp" and (.detour // "") == ""
-         then .routing_mark |= with_dns_mark else . end)
+         then .routing_mark |= with_dns_mark($default) else . end)
      else . end)
     | if (.outbounds | type) == "array" then
         .outbounds |= map(
           if .type == "direct" and (.tag as $tag | $direct | index($tag)) != null
-          then .routing_mark |= with_dns_mark else . end)
+          then .routing_mark |= with_dns_mark($default) else . end)
       else . end
   elif $operation == "probe" then
     any(($root.dns.servers // [])[]?;
-        .type == "udp" and (.detour // "") == "" and (.routing_mark | has_dns_mark))
+        .type == "udp" and (.detour // "") == "" and (.routing_mark | effective_mark($default) | has_dns_mark))
     or any(($root.outbounds // [])[]?;
         .type == "direct" and (.tag as $tag | $direct | index($tag)) != null
-        and (.routing_mark | has_dns_mark))
+        and (.routing_mark | effective_mark($default) | has_dns_mark))
   else error("invalid DNS socket mark operation") end
