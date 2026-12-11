@@ -23,12 +23,12 @@ EXTRA_HOSTS = ("android.clients.google.com", "android.googleapis.com", "android.
                "oauth2.googleapis.com", "mtalk.google.com", "checkin.gstatic.com", "gemini.google.com")
 SHELL = r'''
 set -eu
+. "${NETWORK_SOURCE%/*}/primitives.sh"
 . "$NETWORK_SOURCE"
 magicnet_cmd_exists() { command -v "$1" >/dev/null 2>&1; }
 magicnet_transparent_mode() { echo tun; }
 magicnet_ipv6_mode() { echo prefer_ipv6; }
 magicnet_dns_profile() { echo default; }
-magicnet_singbox_config_source() { echo magicnet; }
 magicnet_dns_capture_singbox_mark() { echo 128; }
 magicnet_dns_capture_singbox_udp_marked() { return 1; }
 magicnet_warn() { echo "$*" >&2; }

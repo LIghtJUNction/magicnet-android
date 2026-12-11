@@ -62,6 +62,8 @@ ln -s iptables "$WORK/bin/ip6tables"
 PATH="$WORK/bin:$PATH"
 export PATH
 # shellcheck disable=SC1091
+. "$ROOT/src/MagicNet/lib/magicnet/primitives.sh"
+# shellcheck disable=SC1091
 . "$ROOT/src/MagicNet/lib/magicnet/network.sh"
 magicnet_cmd_exists() { command -v "$1" >/dev/null 2>&1; }
 magicnet_warn() { printf '%s\n' "$*" >&2; }
