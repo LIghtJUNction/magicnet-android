@@ -135,7 +135,7 @@ magicnet_launch_singbox_runtime() (
     _launch_config_source=$(magicnet_singbox_config_source) || return 1
     if [ "$_launch_config_source" = provider ]; then
         # Called indirectly by the shared singbox_start implementation.
-        # shellcheck disable=SC2329
+        # shellcheck disable=SC2317,SC2329
         singbox_prepare_route_config() { return 0; }
     fi
     singbox_start
