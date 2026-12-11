@@ -1504,6 +1504,9 @@ a {
 }
 
 @media (max-height: 500px) {
+  /* Keep focused rows above the 48px dock and its compact insets. */
+  html { scroll-padding-block: 12px calc(66px + env(safe-area-inset-bottom)); }
+
   .mobile-nav {
     padding-top: 4px;
   }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Keep reusable source builds bound to their selected commits and quality gates."""
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertFalse(gate.get('continue-on-error', False))
         self.assertEqual(gate.get('env', {}).get('CI_TEST_FORCE'), '1')
         self.assertGreater(gate['timeout-minutes'], 0)
-        for command in ('set -euo pipefail', 'for group in rust shell webui-check',
+        for command in ('set -euo pipefail', 'bash scripts/quality-gate.sh webui-check',
                         'git submodule status --recursive', 'scripts/stamp-release.py', '--verify'):
             self.assertIn(command, gate['run'])
         for name in ('Prepare release quality dependencies', 'Compile release acceptance test APK'):
@@ -43,7 +44,7 @@ class ReleaseGateTests(unittest.TestCase):
         flow = yaml.safe_load((ROOT / '.github/workflows/exec.yml').read_text())
         android = yaml.safe_load((ROOT / '.github/workflows/android-kernelsu-acceptance.yml').read_text())
         self.assertEqual(flow['permissions'], {'contents': 'read'})
-        self.assertEqual(set(flow['jobs']), {'build', 'browser', 'release-gate'})
+        self.assertEqual(set(flow['jobs']), {'build', 'checks', 'browser', 'release-gate'})
         inputs = flow.get('on', flow.get(True))['workflow_call']['inputs']
         for name in ('source_sha', 'recipe_sha', 'release_version', 'release_version_code'):
             self.assertEqual(inputs[name]['type'], 'string')
@@ -52,7 +53,7 @@ class ReleaseGateTests(unittest.TestCase):
         android_inputs = android.get('on', android.get(True))['workflow_call']['inputs']
         for name in ('source_sha', 'release_version', 'release_version_code'):
             self.assertEqual(android_inputs[name]['type'], 'string')
-        for job in ('harness', 'android-kernelsu'):
+        for job in ('harness', 'arm-module', 'avd-runtime', 'android-kernelsu'):
             checkout = android['jobs'][job]['steps'][0]
             self.assertEqual(checkout['with']['repository'],
                              "${{ inputs.source_sha && 'LIghtJUNction/magicnet-android' || github.repository }}")
@@ -87,19 +88,45 @@ class ReleaseGateTests(unittest.TestCase):
         shard = next(step for step in browser['steps'] if step.get('name') == 'Run full-suite shard')
         self.assertEqual(shard['run'], 'npm run test:ui -- --shard="$SHARD/3"')
         self.assertNotIn('continue-on-error', shard)
+        checks = jobs['checks']
+        self.assertEqual(checks['strategy']['matrix']['group'], ['rust', 'shell'])
+        self.assertFalse(checks['strategy']['fail-fast'])
+        self.assertEqual(checks['if'], browser['if'])
+        self.assertEqual(checks['steps'][0]['with'], jobs['build']['steps'][0]['with'])
+        self.assertEqual(checks['steps'][1], browser['steps'][1])
+        self.assertIn('verify-submodule-revisions.sh', checks['steps'][2]['run'])
+        self.assertEqual(checks['steps'][-1]['env']['GROUP'], '${{ matrix.group }}')
+        self.assertIn('bash scripts/quality-gate.sh "$GROUP"', checks['steps'][-1]['run'])
+        for job in (browser, checks):
+            self.assertNotIn('needs', job)
+            self.assertNotIn('continue-on-error', job)
+            for step in job['steps']:
+                self.assertNotIn('continue-on-error', step)
         gate = jobs['release-gate']
-        self.assertEqual(set(gate['needs']), {'build', 'browser'})
+        self.assertEqual(set(gate['needs']), {'build', 'checks', 'browser'})
         self.assertEqual(gate['if'], '${{ always() }}')
-        command = gate['steps'][0]['run']
-        for quality in ('true', 'false'):
-            for build in ('success', 'failure', 'cancelled', 'skipped'):
-                for browser_result in ('success', 'failure', 'cancelled', 'skipped'):
-                    result = subprocess.run(['bash', '-c', command], capture_output=True,
-                        env=dict(os.environ, RELEASE_QUALITY=quality, BUILD_RESULT=build,
-                                 BROWSER_RESULT=browser_result, ARTIFACT_ID='123'))
-                    expected = build == 'success' and (quality, browser_result) in (
-                        ('true', 'success'), ('false', 'skipped'))
-                    self.assertEqual(result.returncode == 0, expected)
+        self.assertEqual(gate['outputs']['artifact_id'], '${{ steps.approved.outputs.artifact_id }}')
+        step = gate['steps'][0]
+        self.assertEqual(step['id'], 'approved')
+        self.assertEqual(step['env']['CHECKS_RESULT'], '${{ needs.checks.result }}')
+        states = ('success', 'failure', 'cancelled', 'skipped')
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'outputs'
+            def run(quality, build, web, suite, artifact='123'):
+                output.write_text('')
+                result = subprocess.run(['bash', '-c', step['run']], capture_output=True,
+                    env=dict(os.environ, RELEASE_QUALITY=quality, BUILD_RESULT=build,
+                             BROWSER_RESULT=web, CHECKS_RESULT=suite, ARTIFACT_ID=artifact,
+                             GITHUB_OUTPUT=str(output)))
+                return result.returncode == 0, output.read_text()
+
+            for quality, build, web, suite in itertools.product(('true', 'false'), states, states, states):
+                required = 'success' if quality == 'true' else 'skipped'
+                allowed = build == 'success' and web == suite == required
+                self.assertEqual(run(quality, build, web, suite),
+                                 (allowed, 'artifact_id=123\n' if allowed else ''))
+            for bad in ('', '0', 'abc', '123\nother=1'):
+                self.assertEqual(run('true', 'success', 'success', 'success', bad), (False, ''))
 
     def test_shared_suite_preserves_all_original_checks(self):
         script = (ROOT / 'scripts/quality-gate.sh').read_text()

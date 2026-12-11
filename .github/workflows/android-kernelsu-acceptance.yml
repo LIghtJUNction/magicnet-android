@@ -145,13 +145,18 @@ jobs:
           chmod 0755 "$RUNNER_TEMP/ksu-busybox"
           MAGICNET_KSU_BUSYBOX="$RUNNER_TEMP/ksu-busybox" python3 scripts/test-android-utf8.py
 
-  android-kernelsu:
-    name: Android 15 / KernelSU / x86_64
+  arm-module:
+    name: ARM64 module and package checks
     needs: harness
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
+    outputs:
+      artifact: ${{ steps.transfer.outputs.artifact-id }}
+      sha256: ${{ steps.digest.outputs.sha256 }}
+      ndk: ${{ steps.toolchain.outputs.ndk }}
     steps:
-      - name: Checkout repository
+      - &android-checkout
+        name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.source_sha && 'LIghtJUNction/magicnet-android' || github.repository }}
@@ -160,53 +165,31 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Verify implementation commit
+      - &android-source
+        name: Verify implementation commit
         env:
           SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-      - name: Stamp release metadata
+      - &android-stamp
+        name: Stamp release metadata
         if: ${{ inputs.release_version != '' || inputs.release_version_code != '' }}
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
           RELEASE_VERSION_CODE: ${{ inputs.release_version_code }}
         run: python3 scripts/stamp-release.py --version "$RELEASE_VERSION" --version-code "$RELEASE_VERSION_CODE"
 
-      - name: Locate Android SDK tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          if [[ -z "$sdk" || ! -d "$sdk/cmdline-tools" || "$sdk" == *$'\n'* || "$sdk" == *$'\r'* ]]; then
-            echo '::error::Android SDK command-line tools directory is missing or invalid' >&2
-            exit 2
-          fi
-          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$manager" ]]; then
-            manager="$(find "$sdk/cmdline-tools" -maxdepth 3 -type f -path '*/bin/sdkmanager' -executable | sort -V | tail -n 1)"
-          fi
-          tools="${manager%/sdkmanager}"
-          if [[ ! -x "$manager" || ! -x "$tools/avdmanager" ]]; then
-            echo '::error::Matching sdkmanager and avdmanager executables are required' >&2
-            exit 2
-          fi
-          printf '%s\n' "$tools" "$sdk/platform-tools" "$sdk/emulator" >> "$GITHUB_PATH"
-
-      - name: Install Android emulator runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          timeout 600 sdkmanager --sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}" "platform-tools" "emulator"
-
-      - name: Setup Go
+      - &android-go
+        name: Setup Go
         id: go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: "1.26.7"
           cache: false
 
-      - name: Setup kam and Rust
+      - &android-kam
+        name: Setup kam and Rust
         uses: MemDeco-WG/setup-kam@2a0e9193a7e84dc7da78e99af586f8a4bb823bcb
         with:
           github-token: ${{ github.token }}
@@ -214,18 +197,22 @@ jobs:
           cache-targets: kam
           install-commitizen: "false"
 
-      - name: Setup Node.js
+      - &android-node
+        name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: webui/package-lock.json
 
-      - name: Fingerprint toolchains
+      - &android-fingerprint
+        name: Fingerprint toolchains
         id: toolchain
         shell: bash
         run: |
           set -euo pipefail
+          jobs=$(nproc)
+          echo "MAGICNET_CURL_JOBS=$((jobs > 8 ? 8 : jobs))" >> "$GITHUB_ENV"
           ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
           if [ -z "$ndk" ] && [ -d "$ANDROID_HOME/ndk" ]; then
             ndk="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
@@ -236,7 +223,8 @@ jobs:
           printf 'singbox=%s\n' "$(git -C sing-box rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           printf 'MAGICNET_CURL_SOURCE_CACHE=%s/magicnet-curl-sources\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      - name: Cache Go and Rust build outputs
+      - &android-cache
+        name: Cache Go and Rust build outputs
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -245,18 +233,20 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: android-ksu-build-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ steps.toolchain.outputs.rust }}-${{ steps.toolchain.outputs.ndk }}-${{ steps.toolchain.outputs.singbox }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**', 'sing-box/go.mod', 'sing-box/go.sum', 'scripts/build-sing-box.sh') }}
+          key: android-ksu-build-v3-${{ github.job }}-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ steps.toolchain.outputs.rust }}-${{ steps.toolchain.outputs.ndk }}-${{ steps.toolchain.outputs.singbox }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**', 'sing-box/go.mod', 'sing-box/go.sum', 'scripts/build-sing-box.sh') }}
           restore-keys: |
-            android-ksu-build-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ steps.toolchain.outputs.rust }}-${{ steps.toolchain.outputs.ndk }}-
+            android-ksu-build-v3-${{ github.job }}-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ steps.toolchain.outputs.rust }}-${{ steps.toolchain.outputs.ndk }}-
 
-      - name: Cache cargo-ndk
+      - &android-ndk
+        name: Cache cargo-ndk
         id: cargo-ndk
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/magicnet/cargo-ndk
           key: ${{ runner.os }}-cargo-ndk-${{ env.CARGO_NDK_VERSION }}-${{ steps.toolchain.outputs.rust }}
 
-      - name: Install Android Rust targets and cargo-ndk
+      - &android-targets
+        name: Install Android Rust targets and cargo-ndk
         shell: bash
         run: |
           set -euo pipefail
@@ -266,31 +256,13 @@ jobs:
           fi
           echo "$HOME/.cache/magicnet/cargo-ndk/bin" >> "$GITHUB_PATH"
 
-      - name: Install host build tools
+      - &android-deps
+        name: Install host build tools
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends binutils busybox-static file jq ripgrep unzip zip python3-yaml shellcheck openssl pkg-config
-
-      - name: Validate acceptance harness
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash -n scripts/android-kernelsu-acceptance.sh
-          python3 scripts/test-android-probe.py
-          python3 scripts/test-kernelsu-installer-lifecycle.py
-
-      # Consolidated from init.yml; retain its unique KAM checks and regressions.
-      - name: Validate repository
-        shell: bash
-        run: |
-          set -euo pipefail
-          kam validate
-          kam check
-          python3 scripts/test-release-workflow.py
-          bash scripts/test-subscription-usage.sh
-          bash scripts/test-artifact-cleanup.sh
 
       - name: Build host core for package routing checks
         shell: bash
@@ -319,6 +291,65 @@ jobs:
           kam build
           scripts/package-smoke.sh dist/MagicNet.zip
           scripts/package-install-smoke.sh dist/MagicNet.zip
+
+      - name: Fingerprint arm64 input
+        id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$MAGICNET_SOURCE_SHA"
+          echo "sha256=$(sha256sum dist/MagicNet.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload arm64 input
+        id: transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: avd-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/MagicNet.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  avd-runtime:
+    name: x86_64 runtime and repository checks
+    needs: harness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      artifact: ${{ steps.transfer.outputs.artifact-id }}
+      sha256: ${{ steps.digest.outputs.sha256 }}
+      ndk: ${{ steps.toolchain.outputs.ndk }}
+    steps:
+      - *android-checkout
+      - *android-source
+      - *android-stamp
+      - *android-go
+      - *android-kam
+      - *android-node
+      - *android-fingerprint
+      - *android-cache
+      - *android-ndk
+      - *android-targets
+      - *android-deps
+
+      - name: Validate acceptance harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/android-kernelsu-acceptance.sh
+          python3 scripts/test-android-probe.py
+          python3 scripts/test-kernelsu-installer-lifecycle.py
+
+      # Consolidated from init.yml; retain its unique KAM checks and regressions.
+      - name: Validate repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          kam validate
+          kam check
+          python3 scripts/test-release-workflow.py
+          bash scripts/test-subscription-usage.sh
+          bash scripts/test-artifact-cleanup.sh
 
       - name: Build x86_64 AVD runtime payloads
         shell: bash
@@ -367,15 +398,104 @@ jobs:
           bash scripts/build-android-curl.sh x86_64 "$MAGICNET_ANDROID_CURL_DIR"
           python3 scripts/android-curl-artifact.py verify "$MAGICNET_ANDROID_CURL_DIR" --abi x86_64 --ndk-sha256 "$MAGICNET_CURL_NDK_SHA256"
 
+      - name: Prepare complete x86_64 installation payloads
+        shell: bash
+        run: bash scripts/prepare-android-fixture-tools.sh "$RUNNER_TEMP/magicnet-x86-tools"
+
+      - name: Fingerprint x86 input
+        id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/avd-runtime.tar" \
+            magicnet-x86 magicnet-x86-tools magicnet-curl-runtime
+          test "$(git rev-parse HEAD)" = "$MAGICNET_SOURCE_SHA"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/avd-runtime.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload x86 input
+        id: transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: avd-x86-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/avd-runtime.tar
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+
+  android-kernelsu:
+    name: Android 15 / KernelSU / x86_64
+    needs: [harness, arm-module, avd-runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - *android-checkout
+      - *android-source
+      - *android-stamp
+
+      - name: Locate Android SDK tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [[ -z "$sdk" || ! -d "$sdk/cmdline-tools" || "$sdk" == *$'\n'* || "$sdk" == *$'\r'* ]]; then
+            echo '::error::Android SDK command-line tools directory is missing or invalid' >&2
+            exit 2
+          fi
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -maxdepth 3 -type f -path '*/bin/sdkmanager' -executable | sort -V | tail -n 1)"
+          fi
+          tools="${manager%/sdkmanager}"
+          if [[ ! -x "$manager" || ! -x "$tools/avdmanager" ]]; then
+            echo '::error::Matching sdkmanager and avdmanager executables are required' >&2
+            exit 2
+          fi
+          printf '%s\n' "$tools" "$sdk/platform-tools" "$sdk/emulator" >> "$GITHUB_PATH"
+
+      - name: Install Android emulator runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 600 sdkmanager --sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}" "platform-tools" "emulator"
+
+      - *android-fingerprint
+      - *android-deps
+
+      # IDs are from the two successful producers in this run. Rerunning only
+      # the emulator keeps the original IDs, even when run_attempt changes.
+      - name: Download exact simulation inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.arm-module.outputs.artifact }},${{ needs.avd-runtime.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/avd-inputs
+
+      - name: Verify simulation inputs
+        env:
+          MODULE_SHA: ${{ needs.arm-module.outputs.sha256 }}
+          RUNTIME_SHA: ${{ needs.avd-runtime.outputs.sha256 }}
+          MODULE_NDK: ${{ needs.arm-module.outputs.ndk }}
+          RUNTIME_NDK: ${{ needs.avd-runtime.outputs.ndk }}
+          LOCAL_NDK: ${{ steps.toolchain.outputs.ndk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$LOCAL_NDK" =~ ^[a-f0-9]{64}$ && "$LOCAL_NDK" == "$MODULE_NDK" && "$LOCAL_NDK" == "$RUNTIME_NDK" ]]
+          [[ "$MODULE_SHA" =~ ^[a-f0-9]{64}$ && "$RUNTIME_SHA" =~ ^[a-f0-9]{64}$ ]]
+          (
+            cd "$RUNNER_TEMP/avd-inputs"
+            printf '%s  MagicNet.zip\n%s  avd-runtime.tar\n' "$MODULE_SHA" "$RUNTIME_SHA" | sha256sum --check --strict
+          )
+          mkdir -p dist
+          mv "$RUNNER_TEMP/avd-inputs/MagicNet.zip" dist/
+          tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/avd-inputs/avd-runtime.tar"
+          python3 scripts/android-curl-artifact.py verify "$RUNNER_TEMP/magicnet-curl-runtime" --abi x86_64 --ndk-sha256 "$LOCAL_NDK"
+
       - name: Build application-UID network probe
         shell: bash
         run: |
           set -euo pipefail
           scripts/build-android-network-probe.sh --prepare-sdk "$RUNNER_TEMP/magicnet-network-probe.apk"
-
-      - name: Prepare complete x86_64 installation payloads
-        shell: bash
-        run: bash scripts/prepare-android-fixture-tools.sh "$RUNNER_TEMP/magicnet-x86-tools"
 
       - name: Download and verify official KernelSU userspace
         shell: bash

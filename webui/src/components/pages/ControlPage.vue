@@ -987,6 +987,22 @@ onActivated(() => {
 .mn-compact-control { min-height: 0; padding: 16px 0; }
 .mn-compact-control .mn-control-power { width: min(42vw, 19vh, 178px); }
 .mn-compact-control .mn-control-status { margin-top: 14px; }
+@media (min-width: 560px) and (max-height: 500px) {
+  .mn-control-hero {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-content: center;
+    justify-items: center;
+    max-width: 680px;
+    margin-inline: auto;
+    padding-block: 8px;
+  }
+  .mn-control-power { grid-area: 1 / 1 / span 4; }
+  .mn-control-hero > :not(.mn-control-power) { grid-column: 2; }
+  .mn-control-hero .mn-control-status { margin-top: 0; }
+  .mn-control-description { margin-top: 6px; }
+  .mn-setup-action { margin-block: 10px 0; }
+}
 .mn-facts-heading { display: flex; align-items: center; justify-content: space-between; }
 .mn-facts-heading h3 { font-size: 1rem; font-weight: 600; }
 .mn-control-refresh { min-height: 48px; padding-inline: 12px; color: var(--mn-ink-soft); }

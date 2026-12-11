@@ -27,4 +27,8 @@ import RoutingEditor from "./RoutingEditor.vue";
   .proxy-measurement-workspace { border-radius: 0; border-inline: 0; background: transparent; }
   .proxy-measurement-workspace > summary { min-height: 56px; padding-inline: 0; }
 }
+@media (min-width: 560px) and (max-height: 500px) {
+  .proxy-groups-page { --mn-section-gap: 8px; }
+  .proxy-groups-page > .mn-page-header { padding-block: 0; }
+}
 </style>

@@ -32,6 +32,9 @@ class WorkflowTests(unittest.TestCase):
         self.jobs = self.flow['jobs']
         self.steps = self.jobs['android-kernelsu']['steps']
 
+    def runtime_step(self, name):
+        return next(step for step in self.jobs['avd-runtime']['steps'] if step.get('name') == name)
+
     def step(self, name):
         return next(step for step in self.steps if step.get('name') == name)
 
@@ -43,10 +46,46 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.flow['permissions'], {'contents': 'read'})
 
     def test_harness_is_uncached_prerequisite(self):
-        self.assertEqual(self.jobs['android-kernelsu']['needs'], 'harness')
+        self.assertEqual(set(self.jobs['android-kernelsu']['needs']), {'harness', 'arm-module', 'avd-runtime'})
+        for producer in ('arm-module', 'avd-runtime'):
+            job = self.jobs[producer]
+            self.assertEqual(job['needs'], 'harness')
+            self.assertNotIn('continue-on-error', job)
+            self.assertNotIn('if', job)
+            self.assertEqual(job['steps'][:3], self.steps[:3])
+            self.assertEqual(job['outputs']['artifact'], '${{ steps.transfer.outputs.artifact-id }}')
+            self.assertEqual(job['outputs']['sha256'], '${{ steps.digest.outputs.sha256 }}')
+            self.assertEqual(job['steps'][-1]['with']['if-no-files-found'], 'error')
+            self.assertIn('github.job', next(step for step in job['steps']
+                if step['name'] == 'Cache Go and Rust build outputs')['with']['key'])
+        download = self.step('Download exact simulation inputs')['with']
+        self.assertEqual(download['artifact-ids'], '${{ needs.arm-module.outputs.artifact }},${{ needs.avd-runtime.outputs.artifact }}')
+        verify = self.step('Verify simulation inputs')
+        self.assertIn('sha256sum --check --strict', verify['run'])
+        self.assertLess(verify['run'].index('sha256sum'), verify['run'].index('tar -C'))
+        self.assertIn('android-curl-artifact.py verify', verify['run'])
+        self.assertLess(self.steps.index(verify), self.steps.index(self.step('Boot pristine Android 15 AVD')))
         harness = self.jobs['harness']['steps']
         self.assertTrue(any('test-android-device-simulation.py' in s.get('run', '') for s in harness))
         self.assertFalse(any('cache' in s.get('uses', '') for s in harness))
+
+    def test_simulation_rejects_mismatched_inputs_before_unpacking(self):
+        command = self.step('Verify simulation inputs')['run']
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = root / 'avd-inputs'
+            inputs.mkdir()
+            env = dict(os.environ, RUNNER_TEMP=str(root), LOCAL_NDK='a' * 64,
+                       MODULE_NDK='a' * 64, RUNTIME_NDK='a' * 64)
+            for name, key in (('MagicNet.zip', 'MODULE_SHA'), ('avd-runtime.tar', 'RUNTIME_SHA')):
+                (inputs / name).write_text(name)
+                env[key] = hashlib.sha256(name.encode()).hexdigest()
+            for key in ('MODULE_NDK', 'RUNTIME_NDK', 'MODULE_SHA', 'RUNTIME_SHA'):
+                with self.subTest(key=key):
+                    result = subprocess.run(['bash', '-c', command], cwd=root, capture_output=True,
+                                            env={**env, key: 'b' * 64}, timeout=5)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((root / 'dist').exists())
 
     def test_route_fault_harness_is_checked_in_ci_and_host_entrypoint(self):
         command = 'python3 scripts/test-android-route-recovery-proof.py'
@@ -108,14 +147,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('continue-on-error', self.jobs['android-kernelsu'])
 
     def test_public_proxy_is_explicit_opt_in_after_simulation(self):
-        curl_build = self.step('Build production Android curl for AVD')
+        curl_build = self.runtime_step('Build production Android curl for AVD')
         preparation = self.step('Prepare public benchmark runtime')
         benchmark = self.step('Install and benchmark MagicNet in KernelSU AVD')
         self.assertIn("github.event_name == 'workflow_dispatch'", benchmark['if'])
         self.assertIn('inputs.public_benchmark == true', benchmark['if'])
         self.assertEqual(self.flow['on']['workflow_dispatch']['inputs']['public_benchmark']['default'], 'false')
         names = [s.get('name') for s in self.steps]
-        self.assertLess(names.index(curl_build['name']), names.index('Exercise Android KernelSU lifecycle'))
+        self.assertLess(names.index('Verify simulation inputs'), names.index('Exercise Android KernelSU lifecycle'))
         self.assertLess(names.index('Exercise Android KernelSU lifecycle'), names.index(preparation['name']))
         self.assertLess(names.index(preparation['name']),
                         names.index('Install and benchmark MagicNet in KernelSU AVD'))
@@ -200,7 +239,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn('$' + key, image['run'])
 
     def test_complete_payload_preparation_cannot_be_skipped(self):
-        step = self.step('Prepare complete x86_64 installation payloads')
+        step = self.runtime_step('Prepare complete x86_64 installation payloads')
         self.assertNotIn('if', step)
         self.assertNotIn('continue-on-error', step)
         self.assertIn('scripts/prepare-android-fixture-tools.sh', step['run'])
@@ -208,7 +247,7 @@ class WorkflowTests(unittest.TestCase):
                          self.step('Save pristine Android AVD')['with']['key'])
 
     def test_fixture_yq_uses_production_release_lock(self):
-        command = self.step('Prepare x86_64 fixture utilities')['run']
+        command = self.runtime_step('Prepare x86_64 fixture utilities')['run']
         self.assertIn('. hooks/lib/release_locks.sh', command)
         self.assertIn('release_lock_lookup yq', command)
         self.assertIn('RELEASE_LOCK_REPO" == mikefarah/yq', command)
@@ -232,7 +271,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_unique_removed_init_checks_are_preserved(self):
         self.assertFalse((WORKFLOWS / 'init.yml').exists())
-        validation = self.step('Validate repository')['run']
+        validation = self.runtime_step('Validate repository')['run']
         for command in ('kam validate', 'kam check', 'python3 scripts/test-release-workflow.py',
                         'bash scripts/test-subscription-usage.sh', 'bash scripts/test-artifact-cleanup.sh'):
             self.assertIn(command, validation)

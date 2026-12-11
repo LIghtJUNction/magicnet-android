@@ -1551,6 +1551,8 @@ class AndroidReleaseMetadataTests(unittest.TestCase):
 
     def test_both_jobs_stamp_after_sha_verification_before_tool_installation(self):
         for job, first_tool_step in (('harness', 'Install workflow test dependency'),
+                                     ('arm-module', 'Setup Go'),
+                                     ('avd-runtime', 'Setup Go'),
                                      ('android-kernelsu', 'Locate Android SDK tools')):
             with self.subTest(job=job):
                 steps = self.workflow['jobs'][job]['steps']

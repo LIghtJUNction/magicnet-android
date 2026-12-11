@@ -120,6 +120,7 @@ jobs:
 
       # Cache restoration must not change the selected metadata or source SHA.
       - name: Restore per-check test results
+        if: ${{ env.CI_TEST_FORCE != '1' }}
         uses: ./.github/actions/test-cache
         with:
           mode: restore
@@ -157,6 +158,8 @@ jobs:
             ndk="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
           fi
           ndk="${ndk:-/opt/android-ndk}"
+          jobs=$(nproc)
+          echo "MAGICNET_CURL_JOBS=$((jobs > 8 ? 8 : jobs))" >> "$GITHUB_ENV"
           rust_hash="$(rustc -vV | sha256sum | cut -d' ' -f1)"
           ndk_hash="$(sha256sum "$ndk/source.properties" | cut -d' ' -f1)"
           printf 'rust=%s\nndk=%s\n' "$rust_hash" "$ndk_hash" >> "$GITHUB_OUTPUT"
@@ -326,7 +329,6 @@ jobs:
       - name: Prepare release quality dependencies
         if: ${{ inputs.release_quality == true }}
         run: |
-          rustup component add clippy rustfmt
           cd webui
           npm ci
 
@@ -343,9 +345,7 @@ jobs:
         timeout-minutes: 45
         run: |
           set -euo pipefail
-          for group in rust shell webui-check; do
-            bash scripts/quality-gate.sh "$group"
-          done
+          bash scripts/quality-gate.sh webui-check
           git submodule status --recursive > "$RUNNER_TEMP/quality-submodules.txt"
           diff -u "$RUNNER_TEMP/build-submodules.txt" "$RUNNER_TEMP/quality-submodules.txt"
           python3 scripts/stamp-release.py --version "$RELEASE_VERSION" --version-code "$RELEASE_VERSION_CODE" --verify
@@ -381,7 +381,7 @@ jobs:
         run: bash scripts/checksum-release-assets.sh dist
 
       - name: Save successful per-check results
-        if: ${{ always() && !cancelled() }}
+        if: ${{ always() && !cancelled() && env.CI_TEST_FORCE != '1' }}
         uses: ./.github/actions/test-cache
         with:
           mode: save
@@ -392,9 +392,88 @@ jobs:
         with:
           name: magicnet-module-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist/*
+          compression-level: 0
           if-no-files-found: error
           retention-days: 30
 
+
+  checks:
+    name: Release ${{ matrix.group }} tests
+    if: ${{ inputs.release_quality == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [rust, shell]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.source_sha && 'LIghtJUNction/magicnet-android' || github.repository }}
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Verify source and stamp release metadata
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+          SELECTED_VERSION: ${{ inputs.release_version }}
+          SELECTED_VERSION_CODE: ${{ inputs.release_version_code }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          if [[ -n "$SELECTED_VERSION" || -n "$SELECTED_VERSION_CODE" ]]; then
+            python3 scripts/stamp-release.py --version "$SELECTED_VERSION" --version-code "$SELECTED_VERSION_CODE"
+            python3 scripts/stamp-release.py --version "$SELECTED_VERSION" --version-code "$SELECTED_VERSION_CODE" --verify
+          fi
+      - name: Verify pinned build submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/verify-submodule-revisions.sh
+          git submodule status --recursive > "$RUNNER_TEMP/build-submodules.txt"
+
+      - name: Install Rust quality tools
+        if: matrix.group == 'rust'
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Fingerprint Rust toolchain
+        if: matrix.group == 'rust'
+        id: toolchain
+        run: |
+          rust_hash="$(rustc -vV | sha256sum | cut -d' ' -f1)"
+          printf 'rust=%s\n' "$rust_hash" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Cargo
+        if: matrix.group == 'rust'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-quality-rust-v2-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('Cargo.lock', '.cargo/**') }}-${{ hashFiles('Cargo.toml', 'crates/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-quality-rust-v2-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('Cargo.lock', '.cargo/**') }}-
+            ${{ runner.os }}-${{ runner.arch }}-quality-rust-v2-${{ steps.toolchain.outputs.rust }}-
+
+      - name: Install artifact tools
+        if: matrix.group == 'shell'
+        run: sudo apt-get update && sudo apt-get install -y binutils busybox-static file jq ripgrep unzip zip python3-yaml shellcheck mksh make perl pkg-config
+
+      - name: Run release checks against the selected source
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          bash scripts/quality-gate.sh "$GROUP"
+          git submodule status --recursive | diff -u "$RUNNER_TEMP/build-submodules.txt" -
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
 
   browser:
     name: Release browser tests (${{ matrix.shard }}/3)
@@ -454,17 +533,19 @@ jobs:
           retention-days: 7
 
   release-gate:
-    name: Require build and browser results
-    needs: [build, browser]
+    name: Require build and all requested tests
+    needs: [build, checks, browser]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     outputs:
-      artifact_id: ${{ needs.build.outputs.artifact_id }}
+      artifact_id: ${{ steps.approved.outputs.artifact_id }}
     steps:
       - name: Require every requested check
+        id: approved
         env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
           RELEASE_QUALITY: ${{ inputs.release_quality == true }}
@@ -472,8 +553,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$BUILD_RESULT" = success
-          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
-          case "$RELEASE_QUALITY/$BROWSER_RESULT" in
-            true/success|false/skipped) ;;
-            *) echo "::error::Required browser tests did not complete"; exit 1 ;;
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          case "$RELEASE_QUALITY/$BROWSER_RESULT/$CHECKS_RESULT" in
+            true/success/success|false/skipped/skipped) ;;
+            *) echo "::error::Required release checks did not complete"; exit 1 ;;
           esac
+          echo "artifact_id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"

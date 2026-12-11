@@ -28,7 +28,10 @@ WORKFLOW = ROOT / ".github/workflows/android-kernelsu-acceptance.yml"
 class AcceptanceContract(unittest.TestCase):
     def setUp(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())
-        self.steps = workflow["jobs"]["android-kernelsu"]["steps"]
+        jobs = workflow["jobs"]
+        self.steps = jobs["android-kernelsu"]["steps"]
+        self.arm = jobs["arm-module"]["steps"]
+        self.runtime = jobs["avd-runtime"]["steps"]
 
     def step(self, name):
         return next(step for step in self.steps if step.get("name") == name)
@@ -64,7 +67,7 @@ for package in requested:
             core.chmod(0o755)
             env = dict(os.environ, PATH=f"{root / 'bin'}:{os.environ['PATH']}",
                        RUNNER_TEMP=str(root / "runner"), WORKSPACE_PACKAGES=json.dumps(packages))
-            result = subprocess.run(["bash", "-euo", "pipefail", "-c", self.step("Build x86_64 AVD runtime payloads")["run"]],
+            result = subprocess.run(["bash", "-euo", "pipefail", "-c", next(s["run"] for s in self.runtime if s["name"] == "Build x86_64 AVD runtime payloads")],
                                     cwd=root, env=env, text=True, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             payloads = root / "runner/magicnet-x86"
@@ -73,7 +76,7 @@ for package in requested:
 
     def test_host_core_is_built_and_validated_before_packaging(self):
         name = "Build host core for package routing checks"
-        names = [step.get("name") for step in self.steps]
+        names = [step.get("name") for step in self.arm]
         self.assertLess(names.index(name), names.index("Build current MagicNet module"))
         for failure in (0, 17):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
@@ -93,7 +96,7 @@ for package in requested:
                 pathfile = root / "github-path"
                 env = dict(os.environ, RUNNER_TEMP=str(root / "runner"),
                            GITHUB_PATH=str(pathfile), FAIL_BUILD=str(failure))
-                result = subprocess.run(["bash", "-euo", "pipefail", "-c", self.step(name)["run"]],
+                result = subprocess.run(["bash", "-euo", "pipefail", "-c", next(s["run"] for s in self.arm if s["name"] == name)],
                                         cwd=root, env=env, text=True, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, failure, result.stdout + result.stderr)
                 if failure:

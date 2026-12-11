@@ -422,7 +422,7 @@ class WorkflowStructureTest(unittest.TestCase):
     def test_source_ci_is_a_read_only_reusable_builder(self):
         text = (WORKFLOWS / "exec.yml").read_text()
         workflow = yaml.safe_load(text)
-        self.assertEqual(set(workflow["jobs"]), {"build", "browser", "release-gate"})
+        self.assertEqual(set(workflow["jobs"]), {"build", "checks", "browser", "release-gate"})
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertNotIn("RELEASE_TOKEN", text)
         events = workflow.get("on", workflow.get(True))
