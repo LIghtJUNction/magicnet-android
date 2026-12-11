@@ -60,6 +60,9 @@ function choose(item: PaletteItem | undefined): void {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
+  // Candidate navigation and cancellation belong to the input method until
+  // composition ends, just like the Enter key used to accept a candidate.
+  if (event.isComposing) return;
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
@@ -81,7 +84,7 @@ function handleKeydown(event: KeyboardEvent): void {
     activeIndex.value = 0;
     return;
   }
-  if (event.key === "Enter" && event.target === input.value && !event.isComposing) {
+  if (event.key === "Enter" && event.target === input.value) {
     event.preventDefault();
     choose(activeItem.value);
     return;
