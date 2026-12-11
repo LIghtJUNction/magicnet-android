@@ -119,7 +119,7 @@ test("overview acknowledges observed service changes and reads hotspot settings 
     window.__signalEvents = [];
     // Sample the first turn of the closing seam, never scale the power target.
     const shell = document.querySelector(".mn-service-signal");
-    const edge = shell.querySelector("ellipse:nth-child(74)");
+    const edge = shell.querySelector(".mn-seam:nth-child(13) path");
     edge.addEventListener("transitionrun", (event) => {
       if (event.propertyName !== "stroke-dashoffset") return;
       window.__signalEvents.push(shell.dataset.signal);
@@ -142,7 +142,7 @@ test("overview acknowledges observed service changes and reads hotspot settings 
   await page.screenshot({ path: info.outputPath("service-feedback.png") });
   await signal.evaluate((el) => el.getAnimations({ subtree: true }).forEach((animation) => animation.finish()));
   await expect.poll(() => signal.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
-  await expect(signal.locator("ellipse").last()).toHaveCSS("stroke-dashoffset", "0px");
+  await expect(signal.locator(".mn-seam path").last()).toHaveCSS("stroke-dashoffset", "0px");
   await page.screenshot({ path: info.outputPath("service-running.png") });
   await refresh.click();
   await expect.poll(() => page.evaluate(() => window.__policyFixture.serviceReads)).toBe(2);
@@ -154,7 +154,7 @@ test("overview acknowledges observed service changes and reads hotspot settings 
   await expect(heading).toHaveText("已停止");
   await expect(signal).toHaveAttribute("data-signal", "stopped");
   expect(await signal.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
-  await expect(signal.locator("ellipse").last()).toHaveCSS("stroke-dashoffset", "1px");
+  await expect(signal.locator(".mn-seam path").last()).toHaveCSS("stroke-dashoffset", "1px");
   await page.screenshot({ path: info.outputPath("service-stopped.png") });
   expect(await page.evaluate(() => window.__signalEvents)).toEqual(["active"]);
 

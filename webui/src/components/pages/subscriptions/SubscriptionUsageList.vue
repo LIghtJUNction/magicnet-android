@@ -1,12 +1,23 @@
 <script setup lang="ts">
 import { t } from "@/i18n";
+import { computed } from "vue";
 import { FileText } from "lucide-vue-next";
 import type { SubscriptionUsageRow } from "@/composables/subscriptionUsage";
 
-defineProps<{
+const props = defineProps<{
   rows: SubscriptionUsageRow[];
   local: boolean;
 }>();
+
+// Only the suffix gets smaller. Keep the localized digits and grouping intact.
+const displayRows = computed(() => props.rows.map((row) => {
+  const split = row.remainingBytes === null ? -1 : row.remainingLabel.lastIndexOf(" ");
+  return {
+    ...row,
+    amount: split < 0 ? row.remainingLabel : row.remainingLabel.slice(0, split),
+    unit: split < 0 ? "" : row.remainingLabel.slice(split + 1),
+  };
+}));
 </script>
 
 <template>
@@ -18,7 +29,7 @@ defineProps<{
         <p>{{ t("已从文件导入。流量额度与到期时间需向服务商查询。") }}</p>
       </div>
     </div>
-    <article v-for="row in rows" v-else :key="row.id" class="usage-source" :data-tone="row.tone">
+    <article v-for="row in displayRows" v-else :key="row.id" class="usage-source" :data-tone="row.tone">
       <header class="usage-heading">
         <div class="source-name">
           <h3>{{ row.hostname || row.name }}</h3>
@@ -27,37 +38,43 @@ defineProps<{
         <span class="source-state" :data-state="row.state">{{ row.stateLabel }}</span>
       </header>
 
-      <div class="quota-heading">
-        <div class="remaining-quota" :data-unavailable="row.progressPercent === null">
-          <span class="usage-label">{{ t("剩余流量") }}</span>
-          <strong>{{ row.remainingLabel }}</strong>
+      <template v-if="row.state !== 'unknown'">
+        <div class="quota-heading">
+          <div class="remaining-quota" :data-unavailable="row.progressPercent === null">
+            <span class="usage-label">{{ t("剩余流量") }}</span>
+            <strong>{{ row.amount }} <small v-if="row.unit">{{ row.unit }}</small></strong>
+          </div>
+          <div class="used-quota">
+            <span v-if="row.usedBytes !== null">{{ t("已用") }} <strong>{{ row.usedLabel }}</strong></span>
+            <span v-if="row.totalBytes">{{ t("总额度") }} <strong>{{ row.totalLabel }}</strong></span>
+          </div>
         </div>
-        <div class="used-quota">
-          <span>{{ t("已用") }} <strong>{{ row.usedLabel }}</strong></span>
-          <span>{{ t("总额度") }} <strong>{{ row.totalLabel }}</strong></span>
+        <div v-if="row.progressPercent !== null" class="quota-meter">
+          <progress
+            class="quota-progress sr-only"
+            max="100"
+            :value="row.progressPercent"
+            :aria-label="t('{value} 已用流量比例', { value: row.hostname || row.name })"
+          />
+          <div aria-hidden="true" class="quota-scale">
+            <span :style="{ transform: 'scaleX(' + row.progressPercent / 100 + ')' }" />
+          </div>
         </div>
-      </div>
-      <progress
-        v-if="row.progressPercent !== null"
-        class="quota-progress"
-        max="100"
-        :value="row.progressPercent"
-        :aria-label="t('{value} 已用流量比例', { value: row.hostname || row.name })"
-      />
-      <p v-else class="quota-unavailable">{{ t("服务商未提供完整的流量额度信息") }}</p>
+        <p v-else class="quota-unavailable">{{ t("服务商未提供完整的流量额度信息") }}</p>
 
-      <footer class="usage-dates">
-        <div>
-          <span class="usage-label">{{ t("到期时间") }}</span>
-          <span class="expiry-value">{{ row.expiryLabel }}</span>
-          <span v-if="row.daysRemaining !== null && row.expiryHint" class="expiry-hint">{{ row.expiryHint }}</span>
-        </div>
-        <div class="last-sync">
-          <span class="usage-label">{{ t("最近同步") }}</span>
-          <span>{{ row.updatedLabel }}</span>
-          <span v-if="row.state === 'cached'" class="cached-note sr-only">{{ t("上次成功获取的数据") }}</span>
-        </div>
-      </footer>
+        <footer class="usage-dates">
+          <div>
+            <span class="usage-label">{{ t("到期时间") }}</span>
+            <span class="expiry-value">{{ row.expiryLabel }}</span>
+            <span v-if="row.daysRemaining !== null && row.expiryHint" class="expiry-hint">{{ row.expiryHint }}</span>
+          </div>
+          <div class="last-sync">
+            <span class="usage-label">{{ t("最近同步") }}</span>
+            <span>{{ row.updatedLabel }}</span>
+            <span v-if="row.state === 'cached'" class="cached-note sr-only">{{ t("上次成功获取的数据") }}</span>
+          </div>
+        </footer>
+      </template>
     </article>
   </section>
 </template>
@@ -78,27 +95,22 @@ defineProps<{
 .remaining-quota[data-unavailable="true"] > strong { font-size: 1.125rem; line-height: 1.5; letter-spacing: normal; color: var(--mn-ink-muted); }
 .remaining-quota, .used-quota { display: grid; gap: 5px; }
 .usage-label { color: var(--mn-ink-muted); font-size: .8125rem; }
-.remaining-quota > strong { font-size: clamp(2rem, 10.8vw, 3.5rem); font-weight: 450; letter-spacing: -.055em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.remaining-quota > strong { font-size: clamp(2rem, 10vw, 3.5rem); font-weight: 500; letter-spacing: -.055em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.remaining-quota small { font-size: .5em; letter-spacing: -.025em; }
 .used-quota { text-align: right; font-size: .8125rem; color: var(--mn-ink-muted); }
 .used-quota strong { margin-left: 6px; font-weight: 500; color: var(--mn-ink-soft); font-variant-numeric: tabular-nums; }
-.quota-progress {
-  display: block;
-  appearance: none;
-  width: 100%;
-  height: 22px;
-  margin: 18px 0 24px;
-  border: 0;
-  color: var(--mn-signal);
+.quota-meter { margin: 18px 0 24px; }
+.quota-scale {
+  height: 20px;
   background: var(--mn-carrier-deep);
-  mask-image: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 6px);
+  mask-image: repeating-linear-gradient(90deg, #000 0 1%, transparent 1% 2%);
 }
-.quota-progress::-webkit-progress-bar { background: var(--mn-carrier-deep); }
-.quota-progress::-webkit-progress-value { background: var(--mn-signal); }
-.quota-progress::-moz-progress-bar { background: var(--mn-signal); }
-[data-tone="warning"] .quota-progress::-webkit-progress-value { background: var(--mn-warning); }
-[data-tone="danger"] .quota-progress::-webkit-progress-value { background: var(--mn-danger); }
-[data-tone="warning"] .quota-progress::-moz-progress-bar { background: var(--mn-warning); }
-[data-tone="danger"] .quota-progress::-moz-progress-bar { background: var(--mn-danger); }
+.quota-scale span { display: block; height: 100%; background: var(--mn-signal); transform-origin: left; }
+[data-tone="warning"] .quota-scale span { background: var(--mn-warning); }
+[data-tone="danger"] .quota-scale span { background: var(--mn-danger); }
+@media (prefers-reduced-motion: no-preference) {
+  .quota-scale span { transition: transform 240ms var(--mn-motion-spring), background-color 160ms ease-out; }
+}
 .quota-unavailable { margin: 14px 0 0; font-size: .8125rem; color: var(--mn-ink-muted); }
 .usage-dates { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 18px; font-size: .875rem; color: var(--mn-ink-soft); }
 .usage-dates > div { display: flex; flex-wrap: wrap; align-content: start; gap: 3px 8px; min-width: 0; overflow-wrap: anywhere; }
@@ -119,6 +131,7 @@ defineProps<{
   .used-quota strong { margin-left: 0; }
 }
 @media (forced-colors: active) {
-  .quota-progress { appearance: auto; border: 1px solid CanvasText; mask-image: none; }
+  .quota-scale { display: none; }
+  .quota-progress { position: static; clip: auto; clip-path: none; width: 100%; height: 20px; margin: 0; border: 1px solid CanvasText; }
 }
 </style>

@@ -183,6 +183,7 @@ onUnmounted(() => {
   display: grid;
   max-width: 620px;
   max-height: calc(100% - max(12px, env(safe-area-inset-top)));
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   margin-inline: auto;
   overflow: hidden;

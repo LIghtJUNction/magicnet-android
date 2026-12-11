@@ -42,7 +42,8 @@ export function matchingProxyGroups(groups: ProxyGroupSummary[], query: string):
 
 export function matchingProxyGroupNodes(group: ProxyGroupSummary, query: string): string[] {
   const needle = query.trim().toLowerCase();
-  const groupMatched = [group.name, group.type, group.now]
+  // A selected member is still a node match. Selecting it must not widen the search.
+  const groupMatched = [group.name, group.type]
     .some((value) => matchesName(value, needle));
   const nodes = !needle || groupMatched ? group.proxies : group.proxies.filter((node) =>
     matchesName(node, needle));

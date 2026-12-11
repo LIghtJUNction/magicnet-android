@@ -32,6 +32,7 @@ import Input from "@/components/ui/Input.vue";
 import RemovableTag from "@/components/ui/RemovableTag.vue";
 import StatTile from "@/components/ui/StatTile.vue";
 import StatusDot from "@/components/ui/StatusDot.vue";
+import ServiceSignal from "./ServiceSignal.vue";
 import ModuleUpdateCard from "./ModuleUpdateCard.vue";
 import SectionDisclosure from "@/components/ui/SectionDisclosure.vue";
 import ConnectivityNotice from "@/components/ConnectivityNotice.vue";
@@ -162,16 +163,17 @@ function showDetails() {
   detailStart.value?.focus({ preventScroll: true });
   detailStart.value?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
 }
-const compactControl = computed(() => state.phase === "error" || serviceStatus.value.state === "unready" ||
-  state.connectivity.warning || Boolean(state.runtime.transparentRecentError));
-const showLatency = computed(() => state.hasKsu && state.runtime.singBoxState === "sing-box" && state.connectivity.status === "online" && state.connectivity.latencyMs !== null);
+const compactControl = computed(() => state.hasKsu && (state.phase === "error" || serviceStatus.value.state === "unready" ||
+  state.connectivity.warning || Boolean(state.runtime.transparentRecentError)));
+const online = computed(() => serviceSignal.value === "active" && state.connectivity.status === "online");
+const showLatency = computed(() => online.value && state.connectivity.latencyMs !== null);
 const controlTitle = computed(() => servicePendingLabel.value || connectionStatus.value.label);
 const coreFact = computed(() => !state.hasKsu || state.runtime.singBoxState === "unknown" ? t("未确认")
   : state.runtime.singBoxState === "sing-box" ? t("进程存在") : t("已停止"));
 const readinessFact = computed(() => !state.hasKsu || state.runtime.serviceReady == null ? t("未确认")
   : state.runtime.singBoxState === "sing-box" && state.runtime.serviceReady ? t("已就绪") : t("未就绪"));
 const controlDescription = computed(() => {
-  if (!state.hasKsu) return t("在模块管理器中打开，连接设备后管理代理服务。");
+  if (!state.hasKsu) return t("请在模块管理器中打开 MagicNet。");
   if (servicePendingLabel.value) return t("已等待 {duration}。任务完成后自动更新状态。", {
     duration: formatBackgroundDuration(state.backgroundTask),
   });
@@ -536,16 +538,10 @@ onActivated(() => {
         :data-running="state.runtime.singBoxState === 'sing-box'"
         :disabled="runtimeBusy || !state.hasKsu || Boolean(servicePendingLabel)"
         :title="powerLabel"
+        :aria-busy="servicePendingLabel ? true : undefined"
         @click="toggleSingBox"
       >
-        <span class="mn-service-signal" :data-signal="serviceSignal" aria-hidden="true">
-          <!-- Keep the body fixed. Only the 23 turns at the open ends travel. -->
-          <svg v-once viewBox="-140 -140 280 280" fill="none" stroke="currentColor" stroke-width="1">
-            <ellipse v-for="i in 96" :key="i" rx="22" ry="42" pathLength="1"
-              :style="i > 73 ? { '--order': Math.min(i - 74, 96 - i) } : undefined"
-              :transform="'rotate(' + ((i - 1) * 3.75 - 47) + ') translate(92 0) rotate(' + ((i - 1) * 1.875 + 22) + ')'" />
-          </svg>
-        </span>
+        <ServiceSignal :signal="serviceSignal" :moving="serviceSignal === 'pending' && state.backgroundTask.status === 'running'" />
         <component :is="state.runtime.singBoxState === 'unknown' ? RefreshCw : Power"
           class="mn-power-glyph" :stroke-width="1.65" aria-hidden="true" />
         <span class="sr-only">{{ powerLabel }}</span>
@@ -602,7 +598,7 @@ onActivated(() => {
         </div>
         <div>
           <dt>
-            <span v-if="state.hasKsu && state.runtime.singBoxState === 'sing-box' && state.connectivity.status === 'online' && !state.connectivity.warning"
+            <span v-if="online"
               role="status" data-testid="connectivity-notice">{{ t("Google 连接正常") }}</span>
             <template v-else>Google</template>
           </dt>
@@ -922,17 +918,20 @@ onActivated(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  --dial: min(74vw, 37vh, 348px);
+  justify-content: flex-start;
   min-height: calc(100vh - 148px);
   min-height: calc(100svh - 148px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  padding: 24px 0 34px;
+  /* Reserve the same center for the switch across setup, pending and ready. */
+  padding: max(16px, calc((100vh - 310px - var(--dial)) / 2)) 0 24px;
+  padding-top: max(16px, calc((100svh - 310px - var(--dial) - env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 2));
   text-align: center;
 }
 .mn-control-power {
   display: grid;
   place-items: center;
   position: relative;
-  width: min(69vw, 36vh, 332px);
+  width: var(--dial);
   aspect-ratio: 1;
   border: none;
   border-radius: 50%;
@@ -945,31 +944,14 @@ onActivated(() => {
 .mn-control-power:disabled { cursor: default; }
 .mn-control-power:focus-visible, .mn-detail-link:focus-visible { outline: 2px solid var(--mn-focus); outline-offset: 4px; }
 .mn-power-glyph { width: 15%; height: auto; }
-.mn-service-signal { position: absolute; inset: 0; color: var(--mn-ink-muted); pointer-events: none; }
-.mn-service-signal svg { width: 100%; height: 100%; }
-.mn-service-signal ellipse:nth-child(n+74) { stroke-dasharray: 1; stroke-dashoffset: 1; }
-.mn-service-signal[data-signal="active"] { color: var(--mn-signal); }
-.mn-service-signal[data-signal="active"] ellipse { stroke-dashoffset: 0; }
-.mn-service-signal[data-signal="attention"] { color: var(--mn-danger); }
-.mn-service-signal[data-signal="pending"], .mn-service-signal[data-signal="unknown"] { opacity: .6; }
-@media (prefers-reduced-motion: reduce) {
-  .mn-service-signal, .mn-service-signal ellipse { transition-property: none; }
-}
 @media (prefers-reduced-motion: no-preference) {
-  .mn-service-signal { transition: color 300ms ease, opacity 180ms ease; }
-  .mn-service-signal ellipse:nth-child(n+74) {
-    transition: stroke-dashoffset 192ms ease-in-out calc((11 - var(--order)) * 14ms);
-  }
-  .mn-service-signal[data-signal="active"] ellipse:nth-child(n+74) {
-    transition-delay: calc(var(--order) * 14ms);
-  }
   .mn-control-power { transition: transform 200ms var(--mn-motion-spring); }
   .mn-control-power:enabled:active { transform: scale(.98); transition-duration: 90ms; }
 }
-.mn-control-status { margin-top: clamp(24px, 4vh, 42px); }
-.mn-control-status h2 { margin: 0; font-weight: 500; font-size: clamp(1.45rem, 6.45vw, 1.875rem); line-height: 1.35; letter-spacing: -.025em; overflow-wrap: anywhere; }
-.mn-control-description { max-width: 34ch; margin: 12px auto 0; color: var(--mn-ink-muted); font-size: .875rem; line-height: 1.65; text-wrap: pretty; }
-.mn-setup-action { margin: 18px 0 4px; }
+.mn-control-status { margin-top: clamp(20px, 3.2vh, 34px); }
+.mn-control-status h2 { margin: 0; font-weight: 500; font-size: clamp(1.5rem, 6.65vw, 1.875rem); line-height: 1.35; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.mn-control-description { max-width: 34ch; margin: 12px auto 0; color: var(--mn-ink-muted); font-size: .875rem; line-height: 1.65; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.mn-setup-action { margin: 16px 0 0; min-width: min(100%, 164px); border-radius: 999px; }
 .mn-detail-link {
   display: flex;
   align-items: center;

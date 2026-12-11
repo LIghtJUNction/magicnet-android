@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, X } from "lucide-vue-next";
+import { X } from "lucide-vue-next";
 import { computed, onMounted, onUnmounted, ref, type Component } from "vue";
 import { t } from "@/i18n";
 import Button from "@/components/ui/Button.vue";
@@ -75,7 +75,6 @@ onUnmounted(() => {
         >
           <component :is="page.icon" :size="21" aria-hidden="true" />
           <span><strong>{{ t(page.label) }}</strong><small class="sr-only">{{ t(page.hint) }}</small></span>
-          <Check v-if="page.key === currentPage" :size="19" aria-hidden="true" />
         </button>
         </section>
       </nav>
@@ -101,7 +100,7 @@ onUnmounted(() => {
 .mn-sheet-header h2 { font-size: 20px; }
 .mn-workspace-sheet__pages { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 16px; }
 .mn-workspace-sheet__group + .mn-workspace-sheet__group { margin-top: 12px; }
-.mn-workspace-sheet__group > h3 { margin: 0; padding: 8px 16px; color: var(--mn-ink-muted); font-size: 11px; font-weight: 500; }
+.mn-workspace-sheet__group > h3 { margin: 0; padding: 8px 16px; color: var(--mn-ink-muted); font-size: 12px; font-weight: 500; }
 .mn-workspace-sheet__pages button {
   display: flex;
   width: 100%;
@@ -120,7 +119,7 @@ onUnmounted(() => {
 .mn-workspace-sheet__pages button > span { display: grid; min-width: 0; flex: 1; gap: 4px; }
 .mn-workspace-sheet__pages strong { color: var(--mn-ink); font-size: 14px; font-weight: 550; }
 .mn-workspace-sheet__pages small { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.mn-workspace-sheet__pages button[aria-current="page"] { color: var(--mn-ink); }
+.mn-workspace-sheet__pages button[aria-current="page"] { color: var(--mn-ink); background: var(--mn-surface-sunken); }
 .mn-workspace-sheet__pages button[aria-current="page"]::after {
   content: "";
   flex: none;

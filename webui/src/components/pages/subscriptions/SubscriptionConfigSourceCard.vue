@@ -17,6 +17,7 @@ const source = computed(() => state.subscriptions.configSource);
 const appliedSource = computed(() => state.subscriptions.appliedConfigSource);
 const ready = computed(() => state.subscriptionReadStatus === "ready");
 const changing = computed(() => isRunning("set-subscription-config-source"));
+const requestedSource = ref<SubscriptionConfigSource | null>(null);
 const sourceCount = computed(() => state.subscriptions.sourceMode === "local"
   ? state.subscriptions.configuredCount > 0 ? 1 : 0
   : state.subscriptions.configuredCount);
@@ -37,6 +38,7 @@ function label(value: SubscriptionConfigSource): string {
 async function selectSource(value: SubscriptionConfigSource): Promise<void> {
   if (!canSwitch.value || value === source.value || (value === "provider" && sourceCount.value > 1)) return;
   await withAction("set-subscription-config-source", async () => {
+    requestedSource.value = value;
     message.value = "";
     failed.value = false;
     const result = await runCli("sub config-source set " + value, t("切换配置来源"));
@@ -65,7 +67,7 @@ async function selectSource(value: SubscriptionConfigSource): Promise<void> {
       message.value = t("配置来源已保存，更新尚未启动。请点击更新订阅重试。");
       return;
     }
-    message.value = t("正在验证所选配置，成功后生效。");
+    // The page tracks background validation and its terminal result.
   });
 }
 
@@ -84,12 +86,15 @@ function openOverrides(): void {
       <button v-for="choice in (['magicnet', 'provider'] as const)" :key="choice" type="button"
         class="config-source-choice" :aria-pressed="source === choice"
         :disabled="!canSwitch || (choice === 'provider' && sourceCount > 1)"
-        :aria-busy="changing" @click="selectSource(choice)">
-        <span class="config-source-choice-title">
-          {{ label(choice) }}<Check v-if="source === choice" :size="16" aria-hidden="true" />
+        :aria-busy="changing && requestedSource === choice" @click="selectSource(choice)">
+        <span class="source-marker" aria-hidden="true">
+          <Check v-if="source === choice" :size="15" :stroke-width="2.6" />
         </span>
-        <span class="config-source-choice-description">
-          {{ choice === "magicnet" ? t("只需填入订阅链接，自动生成配置。") : t("使用完整 sing-box JSON 中的 DNS、规则和策略组。") }}
+        <span>
+          <span class="config-source-choice-title">{{ label(choice) }}</span>
+          <span class="config-source-choice-description">
+            {{ choice === "magicnet" ? t("只需填入订阅链接，自动生成配置。") : t("使用完整 sing-box JSON 中的 DNS、规则和策略组。") }}
+          </span>
         </span>
       </button>
     </div>
@@ -104,7 +109,7 @@ function openOverrides(): void {
       {{ t("所选配置将在订阅校验通过后生效。验证失败时继续使用原有配置。") }}
       <template v-if="appliedSource !== null">{{ t("当前已应用：{value}", { value: label(appliedSource) }) }}</template>
     </p>
-    <p v-if="message" class="config-source-feedback" :data-error="failed" :role="failed ? 'alert' : 'status'">{{ message }}</p>
+    <p v-if="message && (failed || (ready && !sourceCount))" class="config-source-feedback" :data-error="failed" :role="failed ? 'alert' : 'status'">{{ message }}</p>
     <a class="config-source-overrides" href="#/config" @click="openOverrides">
       {{ t("配置覆写") }}<ArrowUpRight :size="15" aria-hidden="true" />
     </a>
@@ -113,28 +118,36 @@ function openOverrides(): void {
 
 <style scoped>
 .config-source { margin: 32px 0; }
-.config-source-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.config-source-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .config-source-heading h3 { margin: 0; font-size: .9375rem; font-weight: 600; }
 .config-source-pending { color: var(--mn-warning); font-size: .75rem; }
-.config-source-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.config-source-choice { min-width: 0; padding: 16px; border: 1px solid transparent; border-radius: 12px; text-align: start; color: var(--mn-ink-soft); background: var(--mn-surface-sunken); transition: background 160ms ease, border-color 160ms ease; cursor: pointer; }
-.config-source-choice[aria-pressed="true"] { border-color: var(--mn-border); color: var(--mn-ink); background: var(--mn-surface); }
-.config-source-choice:disabled { cursor: default; opacity: .6; }
+.config-source-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.config-source-choice { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 12px; min-width: 0; padding-block: 12px; text-align: start; color: var(--mn-ink-soft); cursor: pointer; }
+.config-source-choice[aria-pressed="true"] { color: var(--mn-ink); }
+.config-source-choice:disabled { cursor: default; }
+.config-source-choice:disabled:not([aria-pressed="true"]):not([aria-busy="true"]) { color: var(--mn-ink-muted); }
 .config-source-choice:focus-visible { outline: 2px solid var(--mn-focus); outline-offset: 3px; }
-.config-source-choice-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .875rem; font-weight: 500; line-height: 1.6; overflow-wrap: anywhere; }
-.config-source-choice-title svg { flex-shrink: 0; }
-.config-source-choice-description { display: block; margin-top: 6px; color: var(--mn-ink-muted); font-size: .75rem; line-height: 1.65; overflow-wrap: anywhere; }
+.source-marker { display: grid; place-items: center; width: 20px; height: 20px; margin-top: 2px; border: 1.5px solid var(--mn-border-strong); border-radius: 50%; }
+.config-source-choice:hover:enabled .source-marker { border-color: var(--mn-accent); }
+.config-source-choice[aria-pressed="true"] .source-marker { background: var(--mn-accent); border-color: var(--mn-accent); color: var(--mn-on-accent); }
+.config-source-choice[aria-busy="true"][aria-pressed="false"] .source-marker { border-color: var(--mn-accent); border-top-color: transparent; }
+.config-source-choice-title { display: block; font-size: .9375rem; font-weight: 500; line-height: 1.6; overflow-wrap: anywhere; }
+.config-source-choice-description { display: block; margin-top: 3px; color: var(--mn-ink-muted); font-size: .8125rem; line-height: 1.6; overflow-wrap: anywhere; }
 .config-source-help, .config-source-feedback { margin: 12px 0 0; color: var(--mn-ink-muted); font-size: .8125rem; line-height: 1.7; overflow-wrap: anywhere; }
 .config-source-feedback[data-error="true"] { color: var(--mn-warning); }
-.config-source-overrides { display: inline-flex; align-items: center; gap: 5px; margin-top: 12px; min-height: 36px; color: var(--mn-ink-soft); font-size: .8125rem; text-decoration: none; }
+.config-source-overrides { display: inline-flex; align-items: center; gap: 5px; min-height: 48px; color: var(--mn-ink-soft); font-size: .875rem; text-decoration: none; }
 .config-source-overrides:hover { text-decoration: underline; }
 .config-source-overrides:focus-visible { outline: 2px solid var(--mn-focus); outline-offset: 3px; }
 @media (max-width: 540px) {
   .config-source { margin: 28px 0; }
-  .config-source-choices { grid-template-columns: minmax(0, 1fr); }
-  .config-source-choice { padding: 14px 16px; min-height: 84px; }
+  .config-source-choices { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .config-source-choice { transition: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .source-marker { transition: background-color 160ms ease-out, border-color 160ms ease-out; }
+  .config-source-choice[aria-busy="true"][aria-pressed="false"] .source-marker { animation: awaiting-source 1.5s linear infinite; }
+}
+@keyframes awaiting-source { to { transform: rotate(1turn); } }
+@media (forced-colors: active) {
+  .config-source-choice[aria-pressed="true"] .source-marker { color: ButtonText; border-color: ButtonText; }
 }
 </style>

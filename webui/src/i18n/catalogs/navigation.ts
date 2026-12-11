@@ -22,7 +22,7 @@ export default {
   "节点面板与 API": ["Node dashboard and API","Панель узлов и API"],
   "诊断、日志与支持包": ["Diagnostics, logs and support bundle","Диагностика, журналы и пакет поддержки"],
   "运行 MagicNet 命令": ["Run MagicNet commands","Выполнение команд MagicNet"],
-  "DNS、MCP、WARP 与抓包": ["DNS, MCP, WARP and capture","DNS, MCP, WARP и захват"],
+  "DNS、MCP、WARP 与配置迁移": ["DNS, MCP, WARP and configuration transfer", "DNS, MCP, WARP и перенос настроек"],
   "最近命令与后台任务": ["Recent commands and background tasks","Последние команды и фоновые задачи"],
   "操作": ["Actions","Действия"],
   "重新读取全部状态，不会重启服务": ["Re-read all status without restarting services","Перечитать всё состояние без перезапуска служб"],
