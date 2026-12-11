@@ -28,6 +28,7 @@ magicnet_cmd_exists() { command -v "$1" >/dev/null 2>&1; }
 magicnet_transparent_mode() { echo tun; }
 magicnet_ipv6_mode() { echo prefer_ipv6; }
 magicnet_dns_profile() { echo default; }
+magicnet_singbox_config_source() { echo magicnet; }
 magicnet_dns_capture_singbox_mark() { echo 128; }
 magicnet_dns_capture_singbox_udp_marked() { return 1; }
 magicnet_warn() { echo "$*" >&2; }
