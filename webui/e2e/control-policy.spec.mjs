@@ -101,8 +101,69 @@ async function mountPolicy(page, component, options = {}) {
     const { default: Component } = await import(`/src/components/pages/${component}.vue`);
     createApp(Component).mount("#policy-fixture");
   }, { component, options });
-  if (component === "ControlPage") await page.locator(".mn-section-disclosure > summary").filter({ hasText: "网络设置" }).click();
+  if (component === "ControlPage" && !options.keepSettingsClosed) {
+    await page.locator(".mn-section-disclosure > summary").filter({ hasText: "网络设置" }).click();
+  }
 }
+
+test("overview acknowledges observed service changes and reads hotspot settings on demand", async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await mountPolicy(page, "ControlPage", { keepSettingsClosed: true });
+  const signal = page.locator(".mn-service-signal");
+  const heading = page.locator(".mn-control-status h2");
+  await expect(heading).toHaveText("状态待确认");
+  await expect(signal).toHaveAttribute("data-signal", "unknown");
+  const refresh = page.getByRole("button", { name: "刷新状态", exact: true });
+  await refresh.focus();
+  await page.evaluate(() => {
+    window.__signalEvents = [];
+    // Sample the first turn of the closing seam, never scale the power target.
+    const shell = document.querySelector(".mn-service-signal");
+    const edge = shell.querySelector("ellipse:nth-child(74)");
+    edge.addEventListener("transitionrun", (event) => {
+      if (event.propertyName !== "stroke-dashoffset") return;
+      window.__signalEvents.push(shell.dataset.signal);
+      const stroke = edge.getAnimations().find(a => a.transitionProperty === event.propertyName);
+      stroke.pause();
+      stroke.currentTime = 96;
+      window.__seamOffset = parseFloat(getComputedStyle(edge).strokeDashoffset);
+    });
+    window.__policyFixture.serviceRunning = true;
+  });
+  await refresh.click();
+  await expect(heading).toHaveText("运行中");
+  await expect(signal).toHaveAttribute("data-signal", "active");
+  await expect.poll(() => page.evaluate(() => window.__signalEvents)).toEqual(["active"]);
+  await expect(refresh).toBeFocused();
+  const offset = await page.evaluate(() => window.__seamOffset);
+  expect(offset).toBeGreaterThan(0);
+  expect(offset).toBeLessThan(1);
+  await expect(signal).toHaveCSS("transform", "none");
+  await page.screenshot({ path: info.outputPath("service-feedback.png") });
+  await signal.evaluate((el) => el.getAnimations({ subtree: true }).forEach((animation) => animation.finish()));
+  await expect.poll(() => signal.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await expect(signal.locator("ellipse").last()).toHaveCSS("stroke-dashoffset", "0px");
+  await page.screenshot({ path: info.outputPath("service-running.png") });
+  await refresh.click();
+  await expect.poll(() => page.evaluate(() => window.__policyFixture.serviceReads)).toBe(2);
+  expect(await page.evaluate(() => window.__policyFixture.hotspotReads)).toBe(0);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => { window.__policyFixture.serviceRunning = false; });
+  await refresh.click();
+  await expect(heading).toHaveText("已停止");
+  await expect(signal).toHaveAttribute("data-signal", "stopped");
+  expect(await signal.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await expect(signal.locator("ellipse").last()).toHaveCSS("stroke-dashoffset", "1px");
+  await page.screenshot({ path: info.outputPath("service-stopped.png") });
+  expect(await page.evaluate(() => window.__signalEvents)).toEqual(["active"]);
+
+  const settings = page.locator(".mn-section-disclosure > summary").filter({ hasText: "网络设置" });
+  await settings.click();
+  await expect(page.getByRole("switch", { name: "允许热点使用代理" })).toBeEnabled();
+  expect(await page.evaluate(() => window.__policyFixture.hotspotReads)).toBe(1);
+  expect(await page.evaluate(() => window.__policyFixture.writes)).toEqual([]);
+});
 
 test("hotspot launch shows pending state and leaves status refresh available", async ({ page }, info) => {
   await mountPolicy(page, "ControlPage");

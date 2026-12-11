@@ -286,7 +286,7 @@ async function openConfigIssue(): Promise<void> {
   <div class="config-page">
     <PageHeader :overline="t('编辑器')" :title="t('配置文件')" />
 
-    <div class="config-view-switch" :aria-label="t('配置编辑方式')">
+    <div class="config-view-switch" :class="{ 'show-overrides': configView === 'overrides' }" :aria-label="t('配置编辑方式')">
       <Button :variant="configView === 'full' ? 'secondary' : 'ghost'" :aria-pressed="configView === 'full'" @click="configView = 'full'">{{ t("完整配置") }}</Button>
       <Button :variant="configView === 'overrides' ? 'secondary' : 'ghost'" :aria-pressed="configView === 'overrides'" @click="configView = 'overrides'">{{ t("配置覆写") }}</Button>
     </div>
@@ -438,9 +438,14 @@ async function openConfigIssue(): Promise<void> {
 
 <style scoped>
 .config-page, .config-full-view { display: grid; min-width: 0; gap: var(--mn-section-gap); }
-.config-view-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: var(--mn-radius-lg); background: var(--mn-surface-sunken); }
-.config-view-switch > button { min-width: 0; border: 0; }
-.config-view-switch > button[aria-pressed="true"] { background: var(--mn-surface-raised); color: var(--mn-ink); }
+.config-view-switch { display: grid; position: relative; grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid var(--mn-border); }
+.config-view-switch > button { min-width: 0; border: 0; color: var(--mn-ink-muted); background: transparent; }
+.config-view-switch > button[aria-pressed="true"] { color: var(--mn-ink); font-weight: 600; }
+.config-view-switch::after { content: ""; position: absolute; bottom: -1px; left: 0; width: 50%; height: 2px; background: var(--mn-ink); }
+.config-view-switch.show-overrides::after { transform: translateX(100%); }
+@media (prefers-reduced-motion: no-preference) {
+  .config-view-switch::after { transition: transform 240ms var(--mn-motion-spring); }
+}
 .config-editor-workspace { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .config-page .config-editor-workspace > * { order: initial; }
 .config-file-bar { gap: 8px 12px; min-height: 32px; }

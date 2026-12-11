@@ -90,7 +90,7 @@ const state = reactive({
   phase: "idle" as Phase,
   busy: false,
   task: "",
-  notice: t("面板已加载，所有耗时命令都会异步执行。"),
+  notice: "",
   queueDepth: 0,
   lastCommand: "",
   output: hasKsu

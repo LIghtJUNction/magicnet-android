@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from "@/i18n";
-import { FileText, Globe2 } from "lucide-vue-next";
+import { FileText } from "lucide-vue-next";
 import type { SubscriptionUsageRow } from "@/composables/subscriptionUsage";
 
 defineProps<{
@@ -20,12 +20,9 @@ defineProps<{
     </div>
     <article v-for="row in rows" v-else :key="row.id" class="usage-source" :data-tone="row.tone">
       <header class="usage-heading">
-        <div class="source-identity">
-          <Globe2 :size="20" aria-hidden="true" />
-          <div class="source-name">
-            <h3>{{ row.hostname || row.name }}</h3>
-            <span v-if="row.hostname && row.name !== row.hostname">{{ row.name }}</span>
-          </div>
+        <div class="source-name">
+          <h3>{{ row.hostname || row.name }}</h3>
+          <span v-if="row.hostname && row.name !== row.hostname && rows.length > 1">{{ row.name }}</span>
         </div>
         <span class="source-state" :data-state="row.state">{{ row.stateLabel }}</span>
       </header>
@@ -58,7 +55,7 @@ defineProps<{
         <div class="last-sync">
           <span class="usage-label">{{ t("最近同步") }}</span>
           <span>{{ row.updatedLabel }}</span>
-          <span v-if="row.state === 'cached'" class="cached-note">{{ t("上次成功获取的数据") }}</span>
+          <span v-if="row.state === 'cached'" class="cached-note sr-only">{{ t("上次成功获取的数据") }}</span>
         </div>
       </footer>
     </article>
@@ -68,28 +65,36 @@ defineProps<{
 <style scoped>
 .subscription-usage { min-width: 0; }
 .usage-source { min-width: 0; padding: 26px 0; border-bottom: 1px solid var(--mn-border); }
-.usage-source:first-child { padding-top: 8px; }
 .usage-source:last-child { border-bottom: 0; }
-.usage-heading, .source-identity, .quota-heading { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.usage-heading, .quota-heading { display: flex; align-items: center; gap: 16px; min-width: 0; }
 .usage-heading, .quota-heading { justify-content: space-between; }
-.source-identity > svg { flex-shrink: 0; color: var(--mn-ink-muted); }
-.source-name { min-width: 0; }
+.source-name { display: flex; align-items: baseline; flex-wrap: wrap; min-width: 0; gap: 2px 10px; overflow-wrap: anywhere; }
 .source-name h3, .local-source h3 { margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .source-name > span, .source-state { font-size: .8125rem; color: var(--mn-ink-muted); }
 .source-state { max-width: 45%; text-align: end; overflow-wrap: anywhere; }
 .source-state[data-state="cached"], .cached-note { color: var(--mn-warning); }
-.quota-heading { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; margin-top: 24px; }
+.quota-heading { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: end; margin-top: 32px; }
 .quota-heading > div { min-width: 0; overflow-wrap: anywhere; }
 .remaining-quota[data-unavailable="true"] > strong { font-size: 1.125rem; line-height: 1.5; letter-spacing: normal; color: var(--mn-ink-muted); }
 .remaining-quota, .used-quota { display: grid; gap: 5px; }
 .usage-label { color: var(--mn-ink-muted); font-size: .8125rem; }
-.remaining-quota > strong { font-size: clamp(1.65rem, 6vw, 2.1rem); font-weight: 500; letter-spacing: -.035em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.remaining-quota > strong { font-size: clamp(2rem, 10.8vw, 3.5rem); font-weight: 450; letter-spacing: -.055em; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .used-quota { text-align: right; font-size: .8125rem; color: var(--mn-ink-muted); }
 .used-quota strong { margin-left: 6px; font-weight: 500; color: var(--mn-ink-soft); font-variant-numeric: tabular-nums; }
-.quota-progress { display: block; appearance: none; width: 100%; height: 4px; margin-top: 15px; border: 0; border-radius: 2px; overflow: hidden; background: var(--mn-carrier); color: var(--mn-ink); }
-.quota-progress::-webkit-progress-bar { background: var(--mn-carrier); border-radius: 2px; }
-.quota-progress::-webkit-progress-value { background: var(--mn-ink-soft); border-radius: 2px; }
-.quota-progress::-moz-progress-bar { background: var(--mn-ink-soft); border-radius: 2px; }
+.quota-progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  margin: 18px 0 24px;
+  border: 0;
+  color: var(--mn-signal);
+  background: var(--mn-carrier-deep);
+  mask-image: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 6px);
+}
+.quota-progress::-webkit-progress-bar { background: var(--mn-carrier-deep); }
+.quota-progress::-webkit-progress-value { background: var(--mn-signal); }
+.quota-progress::-moz-progress-bar { background: var(--mn-signal); }
 [data-tone="warning"] .quota-progress::-webkit-progress-value { background: var(--mn-warning); }
 [data-tone="danger"] .quota-progress::-webkit-progress-value { background: var(--mn-danger); }
 [data-tone="warning"] .quota-progress::-moz-progress-bar { background: var(--mn-warning); }
@@ -108,12 +113,12 @@ defineProps<{
 .local-source p { margin: 8px 0 0; font-size: .875rem; line-height: 1.65; color: var(--mn-ink-muted); }
 @media (max-width: 400px) {
   .usage-heading { flex-wrap: wrap; gap: 6px 12px; }
-  .source-state { margin-left: 36px; max-width: 100%; text-align: start; }
+  .source-state { max-width: 100%; text-align: start; }
   .quota-heading { gap: 12px; }
   .used-quota > span { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 6px; }
   .used-quota strong { margin-left: 0; }
 }
 @media (forced-colors: active) {
-  .quota-progress { appearance: auto; border: 1px solid CanvasText; }
+  .quota-progress { appearance: auto; border: 1px solid CanvasText; mask-image: none; }
 }
 </style>

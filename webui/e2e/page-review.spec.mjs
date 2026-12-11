@@ -28,6 +28,10 @@ for (const theme of ["light", "dark"]) {
       const surface = page.locator(`.page-surface[data-page="${id}"]`);
       await expect(surface).toBeVisible();
       await expect(surface.locator("h2").first()).toBeVisible();
+      if (id === "chain") {
+        await expect(surface.getByRole("button", { name: "管理订阅" })).toBeVisible();
+        await expect(surface.locator(".chain-hop select")).toHaveCount(0);
+      }
       if (id === "config") {
         await expect(surface.locator(".json-editor__toolbar [role=status]")).toHaveText("未校验");
       }

@@ -328,7 +328,7 @@ watch(executedList, () => {
             <span v-if="item.description">{{ item.description }}</span>
           </button>
         </div>
-        <label class="terminal-input-label" for="terminal-command">{{ t("命令") }}</label>
+        <label class="sr-only" for="terminal-command">{{ t("命令") }}</label>
         <div class="terminal-input-row">
           <div class="terminal-command-field">
             <span class="terminal-input-prefix" aria-hidden="true">cli</span>
@@ -338,7 +338,7 @@ watch(executedList, () => {
             </div>
           </div>
           <Button class="terminal-run" :disabled="!inputCommand.trim() || executing || clearingHistory" @click="submitCommand">
-            <Play :size="16" aria-hidden="true" />{{ t(executing ? "执行中…" : "执行") }}
+            <Play :size="17" aria-hidden="true" /><span>{{ t(executing ? "执行中…" : "执行") }}</span>
           </Button>
         </div>
         <div class="terminal-input-tools">
@@ -351,13 +351,7 @@ watch(executedList, () => {
         </div>
       </div>
 
-      <div ref="terminalBodyRef" class="terminal-output" :class="{ 'terminal-output--empty': executedList.length === 0 && !executing }" :aria-label="t('命令输出')" tabindex="0" :aria-busy="executing">
-        <div v-if="executedList.length === 0 && !executing" class="terminal-empty">
-          <Terminal :size="28" :stroke-width="1.4" aria-hidden="true" />
-          <h2>{{ t("从一条命令开始") }}</h2>
-          <p>{{ t("输入命令，或选择下方的快捷命令。") }}</p>
-          <code>cli health</code>
-        </div>
+      <div ref="terminalBodyRef" v-show="executedList.length || executing" class="terminal-output" :aria-label="t('命令输出')" tabindex="0" :aria-busy="executing">
         <article v-for="entry in executedList" :key="entry.id" class="terminal-entry" :class="{ 'terminal-entry-failed': !entry.ok }">
           <header class="terminal-entry-heading">
             <div class="terminal-command"><span aria-hidden="true">›</span><code>cli {{ entry.command.replace(/^(?:cli|magicnet-cli)\s+/i, '') }}</code></div>
@@ -393,17 +387,13 @@ watch(executedList, () => {
 <style scoped>
 .terminal-page { display: grid; gap: 32px; }
 .terminal-actions, .terminal-identity, .terminal-status, .terminal-entry-meta, .terminal-keyboard-tools { display: flex; align-items: center; gap: 10px; }
-.terminal-workspace { min-width: 0; border-radius: var(--mn-radius-lg); background: var(--mn-surface-raised); overflow: hidden; }
-.terminal-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 20px 24px; }
+.terminal-workspace { min-width: 0; }
+.terminal-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 12px 0 18px; }
 .terminal-identity { font-size: 14px; font-weight: 500; }
 .terminal-neutral-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mn-ink-muted); }
 .terminal-status { color: var(--mn-ink-muted); font-size: 13px; }
-.terminal-output { height: clamp(240px, 36dvh, 420px); overflow: auto; padding: 12px 24px; scrollbar-color: var(--mn-border-strong) transparent; scrollbar-width: thin; }
+.terminal-output { height: clamp(240px, 36dvh, 420px); overflow: auto; padding: 12px 0; scrollbar-color: var(--mn-border-strong) transparent; scrollbar-width: thin; }
 .terminal-output:focus-visible { outline: 2px solid var(--mn-focus); outline-offset: -3px; }
-.terminal-empty { min-height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 12px; padding: 32px 8px; color: var(--mn-ink-muted); }
-.terminal-empty h2 { color: var(--mn-ink); font-size: 20px; font-weight: 500; }
-.terminal-empty p { margin: 0; font-size: 14px; }
-.terminal-empty code { margin-top: 4px; font-size: 13px; }
 .terminal-entry { padding: 18px 0; border-bottom: 1px solid var(--mn-border); }
 .terminal-entry:last-child { border-bottom: 0; }
 .terminal-entry-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
@@ -416,8 +406,7 @@ watch(executedList, () => {
 .terminal-entry pre { margin: 8px 0 0; border: 0; border-radius: 0; padding: 0; background: transparent; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.8; color: var(--mn-ink-soft); }
 .terminal-entry-failed pre { color: var(--mn-danger); }
 .terminal-icon-button { display: inline-flex; align-items: center; justify-content: center; min-width: 48px; min-height: 48px; border-radius: 8px; }
-.terminal-composer { padding: 0 24px 12px; border-bottom: 1px solid var(--mn-border); background: transparent; }
-.terminal-input-label { display: block; margin-bottom: 8px; color: var(--mn-ink-muted); font-size: 13px; }
+.terminal-composer { padding: 0 0 12px; border-bottom: 1px solid var(--mn-border); background: transparent; }
 .terminal-input-row { display: flex; align-items: stretch; gap: 12px; }
 .terminal-command-field { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; padding: 3px 14px; border: 1px solid var(--mn-border-strong); border-radius: 8px; background: var(--mn-surface-input); }
 .terminal-command-field:focus-within { border-color: var(--mn-focus); outline: 2px solid var(--mn-focus); outline-offset: 2px; }
@@ -434,7 +423,7 @@ watch(executedList, () => {
 .terminal-quick { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 12px 20px; }
 .terminal-quick > span { font-size: 13px; color: var(--mn-ink-muted); }
 .terminal-quick > div { display: flex; flex-wrap: wrap; gap: 8px; }
-.terminal-quick button { min-height: 48px; padding: 0 14px; border: 0; border-radius: var(--mn-radius-md); background: var(--mn-surface-sunken); color: var(--mn-ink-soft); font-size: 12px; }
+.terminal-quick button { min-height: 48px; padding: 0 14px; border: 0; border-radius: 0; background: transparent; border-bottom: 1px solid var(--mn-border); color: var(--mn-ink); font-size: 13px; }
 .terminal-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
 .terminal-footer p { max-width: 60ch; margin: 0; color: var(--mn-ink-muted); font-size: 12px; line-height: 1.7; }
 .terminal-footer > button { flex-shrink: 0; }
@@ -452,29 +441,25 @@ watch(executedList, () => {
 @media (hover: hover) { .terminal-keyboard-tools button:not(:disabled):hover, .terminal-icon-button:hover, .terminal-quick button:not(:disabled):hover, .terminal-suggestions button:not(:disabled):hover { background: var(--mn-surface-sunken); } }
 @media (max-width: 600px) {
   .terminal-page { gap: 28px; }
-  .terminal-toolbar { padding: 20px; }
+  .terminal-toolbar { padding: 10px 0 16px; }
   .terminal-output { padding: 4px 20px; height: clamp(220px, 34dvh, 340px); }
-  .terminal-output--empty { height: auto; }
-  .terminal-composer { padding: 0 16px 8px; }
-  .terminal-empty { padding: 8px 0; gap: 8px; }
-  .terminal-empty > svg, .terminal-empty h2 { display: none; }
-  .terminal-input-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .terminal-composer { padding: 0 0 8px; }
+  .terminal-input-row { display: grid; grid-template-columns: minmax(0, 1fr) 48px; gap: 8px; }
+  .terminal-run { min-width: 48px; padding: 0; }
+  .terminal-run :deep(.mn-button__content > span) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .terminal-command-field { gap: 8px; padding-inline: 12px; }
   .terminal-run { width: 100%; }
   .terminal-quick { grid-template-columns: 1fr; gap: 12px; }
   .terminal-quick > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .terminal-quick button { min-width: 0; text-align: left; padding-inline: 14px; overflow-wrap: anywhere; }
+  .terminal-quick button { min-width: 0; text-align: left; padding-inline: 4px; overflow-wrap: anywhere; }
   .terminal-footer { align-items: flex-start; }
   .terminal-entry-heading { display: block; }
   .terminal-entry-meta { margin-top: 2px; }
 }
 @media (max-width: 899px) and (max-height: 500px) {
   .terminal-page { gap: 20px; }
-  .terminal-toolbar { padding: 12px 16px; }
-  .terminal-output:not(.terminal-output--empty) { height: clamp(120px, 28dvh, 180px); }
-  .terminal-output--empty { height: auto; }
-  .terminal-empty { padding: 12px 0; gap: 8px; }
-  .terminal-empty > svg { display: none; }
+  .terminal-toolbar { padding: 10px 0 16px; }
+  .terminal-output { height: clamp(120px, 28dvh, 180px); }
   .terminal-composer { padding-top: 0; }
 }
 @keyframes terminal-pulse { 50% { opacity: .35; } }

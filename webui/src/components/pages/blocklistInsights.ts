@@ -38,9 +38,9 @@ export function buildBlocklistSummary(blocklist: BlocklistState): BlocklistSumma
         : "partial";
   return {
     status,
-    summary: blocklist.enabled
-      ? t('{value} 生效', { value: activeSources.join(" + ") || t('无规则') })
-      : t('黑名单已关闭，所有阻断规则暂不生效'),
+    summary: !blocklist.enabled
+      ? t('黑名单已关闭，所有阻断规则暂不生效')
+      : activeSources.length ? t('{value} 生效', { value: activeSources.join(" + ") }) : t('无有效规则'),
     communityEntries,
     insights: [
       insight(t('总开关'), blocklist.enabled ? t('启用') : t('关闭'), blocklist.enabled ? "success" : "warning"),

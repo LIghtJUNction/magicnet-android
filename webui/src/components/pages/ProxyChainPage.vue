@@ -25,6 +25,8 @@ import {
   validateProxyChainDraft,
 } from "./proxyChainPlan";
 
+const emit = defineEmits<{ (event: "goto-tab", tab: "subs"): void }>();
+const firstRead = ref(true);
 const { state, runCli, shellQuote } = useMagicNet();
 const { isRunning, withAction } = useActionLock();
 const status = ref<ProxyChainStatus>(createProxyChainStatus());
@@ -51,6 +53,11 @@ const availableNodes = computed(() => mergeProxyChainNodes(
   draft.value.upstream,
   draft.value.exit,
 ));
+// Never hide a saved selection, an unsaved edit or a recovery action.
+const needsNodes = computed(() =>
+  loaded.value && !nodeLoadFailed.value && !availableNodes.value.length
+  && !status.value.enabled && !dirty.value && !pendingPlan.value
+);
 const validationErrors = computed(() => validateProxyChainDraft(draft.value, nodes.value));
 const plan = computed(() => buildProxyChainPlan(status.value, draft.value));
 const runtimeActive = computed(() => status.value.runtime.available && status.value.runtime.proxy === "chain");
@@ -170,7 +177,7 @@ async function confirmApply(): Promise<void> {
 }
 
 onMounted(() => {
-  void loadData(true);
+  void loadData(true).finally(() => { firstRead.value = false; });
 });
 </script>
 
@@ -181,22 +188,25 @@ onMounted(() => {
       :title="t('链式代理')"
     >
       <template #actions>
-        <Button
-          variant="outline"
+        <Button size="icon" :aria-label="t('刷新状态')" :title="t('刷新状态')"
+          variant="ghost"
           :loading="isRunning('proxy-chain-refresh')"
           @click="refresh"
         >
-          <RefreshCw :size="16" />{{ t('刷新状态') }}
-        </Button>
+          <RefreshCw :size="18" aria-hidden="true" /></Button>
         <Badge :tone="statusTone">
           {{ status.enabled ? (runtimeActive ? t('运行中') : t('已启用')) : t('已停用') }}
         </Badge>
       </template>
     </PageHeader>
 
-
-
-    <Card class="chain-editor-workspace grid gap-5">
+    <div v-if="firstRead" class="chain-reading text-sm text-[var(--mn-ink-muted)]" role="status">{{ t('读取可用节点') }}</div>
+    <div v-else-if="needsNodes" class="grid justify-items-start gap-4 py-4">
+      <h3 class="text-base font-medium">{{ t('没有可用节点') }}</h3>
+      <p class="text-sm leading-6 text-[var(--mn-ink-muted)]">{{ t('节点来自当前 sing-box 订阅缓存；订阅更新后请点击刷新重新读取。') }}</p>
+      <Button @click="emit('goto-tab', 'subs')">{{ t('管理订阅') }}</Button>
+    </div>
+    <Card v-else class="chain-editor-workspace grid gap-5">
       <CardHeading
         :overline="t('链路角色')"
         :title="t('选择两跳节点')"
@@ -209,7 +219,7 @@ onMounted(() => {
       <div class="chain-hop-steps grid gap-4 lg:grid-cols-2">
         <label class="chain-hop grid gap-2 text-sm font-medium">
           <span class="flex items-center justify-between gap-2">
-            <span><span class="chain-hop-index" aria-hidden="true">01</span>{{ t('中转节点') }} <span class="font-normal text-[var(--mn-ink-muted)]">{{ t('· 第一跳') }}</span></span>
+            <span><span class="chain-hop-index" aria-hidden="true">01</span>{{ t('中转节点') }} <span class="sr-only">{{ t('· 第一跳') }}</span></span>
             <button
               v-if="draft.upstream"
               type="button"
@@ -227,12 +237,11 @@ onMounted(() => {
             <option v-for="node in availableNodes" :key="`upstream-${node}`" :value="node">{{ sanitizeNodeText(node) }}</option>
           </select>
           <span v-if="draft.upstream" class="chain-hop-selection" aria-hidden="true">{{ sanitizeNodeText(draft.upstream) }}</span>
-          <span class="text-xs leading-5 text-[var(--mn-ink-muted)]">{{ t('连接先到中转节点，再由它转发到落地节点。') }}</span>
         </label>
 
         <label class="chain-hop grid gap-2 text-sm font-medium">
           <span class="flex items-center justify-between gap-2">
-            <span><span class="chain-hop-index" aria-hidden="true">02</span>{{ t('落地节点') }} <span class="font-normal text-[var(--mn-ink-muted)]">{{ t('· 第二跳') }}</span></span>
+            <span><span class="chain-hop-index" aria-hidden="true">02</span>{{ t('落地节点') }} <span class="sr-only">{{ t('· 第二跳') }}</span></span>
             <button
               v-if="draft.exit"
               type="button"
@@ -250,7 +259,6 @@ onMounted(() => {
             <option v-for="node in availableNodes" :key="`exit-${node}`" :value="node">{{ sanitizeNodeText(node) }}</option>
           </select>
           <span v-if="draft.exit" class="chain-hop-selection" aria-hidden="true">{{ sanitizeNodeText(draft.exit) }}</span>
-          <span class="text-xs leading-5 text-[var(--mn-ink-muted)]">{{ t('最终流量从落地节点访问目标站点。') }}</span>
         </label>
       </div>
 
@@ -285,7 +293,7 @@ onMounted(() => {
             @click="setMode(mode)"
           >
             <span class="block font-semibold">{{ mode === 'manual' ? t('手动模式') : t('自动模式') }}</span>
-            <span class="mt-1 block text-xs leading-5">{{ mode === 'manual' ? t('固定使用 chain-exit 当前选择') : t('使用 chain-auto URLTest 选择') }}</span>
+            <span class="sr-only">{{ mode === 'manual' ? t('固定使用 chain-exit 当前选择') : t('使用 chain-auto URLTest 选择') }}</span>
           </button>
         </div>
         <p class="rounded-[var(--mn-radius-md)] bg-[var(--mn-ivory)] px-4 py-3 text-xs leading-5 text-[var(--mn-ink-muted)]">{{ modeHint }}</p>
@@ -307,14 +315,14 @@ onMounted(() => {
       <p class="chain-source-note text-xs leading-5 text-[var(--mn-ink-muted)]">{{ t('节点来自当前 sing-box 订阅缓存；订阅更新后请点击刷新重新读取。') }}</p>
     </Card>
 
-    <Card class="chain-confirmation-workspace grid gap-5" :class="pendingPlan ? 'chain-confirmation-workspace--pending' : ''">
+    <Card v-if="pendingPlan" class="chain-confirmation-workspace chain-confirmation-workspace--pending grid gap-5">
       <CardHeading
         size="md"
         :overline="t('应用预览')"
         :title="t('确认配置变更')"
         :description="t('每次保存会按顺序执行 CLI 配置操作；如果中途失败，页面会重新读取已落盘状态。')"
       />
-      <div v-if="pendingPlan" class="grid gap-3 rounded-[var(--mn-radius-md)] bg-[color-mix(in_srgb,var(--mn-oat)_45%,var(--mn-carrier))] p-4" role="alert">
+      <div class="grid gap-3 rounded-[var(--mn-radius-md)] bg-[color-mix(in_srgb,var(--mn-oat)_45%,var(--mn-carrier))] p-4" role="alert">
         <div class="flex items-start gap-3">
           <ShieldCheck class="mt-0.5 shrink-0 text-[var(--mn-warning)]" :size="18" />
           <div class="min-w-0">
@@ -329,10 +337,9 @@ onMounted(() => {
           <Button variant="outline" :disabled="isRunning('proxy-chain-apply')" @click="cancelApply">{{ t('取消') }}</Button>
         </div>
       </div>
-      <p v-else class="rounded-[var(--mn-radius-md)] bg-[var(--mn-ivory)] px-4 py-3 text-sm text-[var(--mn-ink-muted)]">{{ dirty ? t('保存按钮会在这里生成操作预览。') : t('当前没有待应用的链式代理变更。') }}</p>
     </Card>
 
-    <details class="mn-disclosure chain-runtime-workspace" :open="status.enabled && !status.runtime.available">
+    <details v-if="!firstRead" class="mn-disclosure chain-runtime-workspace" :open="status.enabled && !status.runtime.available">
       <summary>
         <span>{{ t('运行观察') }}</span>
         <span class="chain-runtime-availability">{{ t('运行 API') }} · {{ status.runtime.available ? t('可用') : t('不可用') }}</span>
@@ -359,7 +366,7 @@ onMounted(() => {
     </Card>
     </details>
 
-    <details class="mn-disclosure chain-current-workspace">
+    <details v-if="!firstRead" class="mn-disclosure chain-current-workspace">
       <summary><span>{{ t('当前配置') }}</span><span>{{ status.mode === "auto" ? t('自动出口') : t('手动出口') }}</span></summary>
     <Card class="chain-observation-body grid gap-5">
       <CardHeading
@@ -386,6 +393,13 @@ onMounted(() => {
 </template>
 
 <style scoped>
+@media (prefers-reduced-motion: no-preference) {
+  .chain-reading { animation: show-read 100ms ease 160ms backwards; }
+  @keyframes show-read { from { opacity: 0; } }
+}
+.chain-mode-workspace button[aria-pressed="true"] { color: var(--mn-on-accent); background: var(--mn-primary); }
+.chain-mode-workspace .proxy-chain-mode { text-align: center; font-size: .875rem; }
+
 @media (max-width: 640px) {
   .proxy-chain-page { min-width: 0; gap: 24px; }
   .proxy-chain-page > :deep(.mn-page-header .mn-page-actions) { flex-wrap: wrap; gap: 8px; }
@@ -397,7 +411,7 @@ onMounted(() => {
   .chain-hop { position: relative; min-width: 0; gap: 8px; padding-inline-start: 36px; }
   .chain-hop > span:first-child { min-width: 0; min-height: 44px; gap: 4px; }
   .chain-hop > span:first-child > span { min-width: 0; line-height: 1.6; overflow-wrap: anywhere; }
-  .chain-hop-index { position: absolute; top: 9px; inset-inline-start: 0; display: inline-flex; align-items: center; justify-content: center; width: 25px; height: 25px; border-radius: 50%; background: var(--mn-surface-raised); color: var(--mn-ink-muted); font-size: .6875rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .chain-hop-index { position: absolute; top: 9px; inset-inline-start: 0; display: inline-flex; align-items: center; justify-content: center; width: 25px; height: 25px; border-radius: 50%; background: var(--mn-ivory); color: var(--mn-ink-muted); font-size: .75rem; font-weight: 500; font-variant-numeric: tabular-nums; }
   .chain-hop select { width: 100%; max-width: 100%; min-width: 0; min-height: 52px; font-size: 16px; }
   .chain-hop-selection { min-width: 0; color: var(--mn-ink); font-size: .8125rem; font-weight: 500; line-height: 1.6; overflow-wrap: anywhere; }
   .chain-hop > span:last-child { font-size: .75rem; line-height: 1.6; }

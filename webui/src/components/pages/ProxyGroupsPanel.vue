@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from "@/i18n";
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
-import { Copy, RefreshCw, Route } from "lucide-vue-next";
+import { Check, ChevronDown, Copy, Loader2, RefreshCw } from "lucide-vue-next";
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import SearchField from "@/components/ui/SearchField.vue";
@@ -16,10 +16,12 @@ import { matchingProxyGroups, matchingProxyGroupNodes, proxyDisplayName, proxyNa
 const { runCli, state } = useMagicNet();
 const { isRunning, withAction } = useActionLock();
 const rawOutput = ref("");
+const initialRead = ref(true);
 const copied = ref(false);
 const groupQuery = ref("");
 const groupDelays = ref(new Map<string, NodeDelayEntry[]>());
 const selectionMessage = ref("");
+const pendingSelection = ref<{ group: string; node: string } | null>(null);
 const extraGroupLimit = ref(0);
 const nodeLimits = ref(new Map<string, number>());
 let active = true;
@@ -73,7 +75,10 @@ async function refreshGroups(): Promise<void> {
     await withAction("proxy-groups-refresh", async () => {
       const version = ++snapshotVersion;
       const output = await runCli("api proxies", t("读取代理组"));
-      if (currentRead(version)) publishGroups(output);
+      if (currentRead(version)) {
+        initialRead.value = false;
+        publishGroups(output);
+      }
     });
   } finally {
     // A return to the page during an older read still needs one fresh observation.
@@ -129,6 +134,7 @@ async function selectNode(group: ProxyGroupSummary, node: string): Promise<void>
   selectionMessage.value = "";
   try {
     await withAction("proxy-groups-select", async () => {
+      pendingSelection.value = { group: group.name, node };
       const version = ++snapshotVersion;
       const result = await runCli(`api select ${shellQuote(group.name)} ${shellQuote(node)}`, t("切换代理节点"));
       if (!currentRead(version)) return;
@@ -145,6 +151,7 @@ async function selectNode(group: ProxyGroupSummary, node: string): Promise<void>
       }
     });
   } finally {
+    pendingSelection.value = null;
     if (refreshQueued && active && !disposed) void refreshGroups();
   }
 }
@@ -188,55 +195,55 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="visibilityTarget" class="mn-deferred-region">
-    <Card class="proxy-groups-surface grid gap-5">
-    <div class="proxy-groups-toolbar flex flex-wrap items-start justify-between gap-3">
-      <div class="min-w-0">
-        <h3 class="inline-flex items-center gap-2 text-base font-semibold"><Route :size="17" /> {{ t("代理组") }}</h3>
-
-      </div>
-      <div class="flex gap-2">
-        <Button size="sm" variant="outline" :loading="isRunning('proxy-groups-refresh')" :disabled="isRunning('proxy-groups-select')" @click="refreshGroups">
-          <RefreshCw :size="15" />{{ t("刷新") }} </Button>
-      </div>
-    </div>
-
-    <div class="proxy-groups-search grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+    <Card class="proxy-groups-surface grid gap-5" :aria-busy="initialRead || undefined">
+    <div class="proxy-groups-toolbar">
+      <h3 class="sr-only">{{ t("代理组") }}</h3>
       <SearchField v-model="groupQuery" :placeholder="t('搜索代理组或节点')" />
-      <span class="text-sm text-[var(--mn-ink-muted)]">
-        {{ t("{visible} / {total} 组", { visible: visibleGroups.length, total: filteredGroups.length }) }} </span>
+      <Button size="sm" variant="ghost" :loading="isRunning('proxy-groups-refresh')" :disabled="isRunning('proxy-groups-select')" @click="refreshGroups">
+        <RefreshCw :size="18" aria-hidden="true" /><span class="sr-only">{{ t("刷新") }}</span>
+      </Button>
     </div>
-
-    <p v-if="selectionMessage || isRunning('proxy-groups-select')" role="status" class="text-sm">
-      {{ selectionMessage || t("切换代理节点") }}
+    <p role="status" :class="selectionMessage ? 'text-sm text-[var(--mn-warning)]' : 'sr-only'">
+      {{ selectionMessage || (pendingSelection ? t("切换代理节点") : "") }}
     </p>
 
     <div v-if="visibleGroups.length" class="proxy-groups-list grid gap-3">
       <details v-for="(group, index) in visibleGroups" :key="group.name"
         :open="index === 0 || !!groupQuery.trim()" class="proxy-group min-w-0 border-t border-[var(--mn-border)]">
-        <summary class="proxy-group-heading min-w-0 cursor-pointer py-3">
-          <h4 class="inline break-words text-base font-semibold">{{ proxyNameLabel(group.name) }}</h4>
-          <span class="block break-words text-sm text-[var(--mn-ink-muted)]">
+        <summary class="proxy-group-heading">
+          <div>
+            <h4 class="inline break-words text-base font-semibold">{{ proxyNameLabel(group.name) }}</h4>
+            <small v-if="index === 0" class="group-count">{{ t("{visible} / {total} 组", { visible: visibleGroups.length, total: filteredGroups.length }) }}</small>
+          </div>
+          <ChevronDown :size="18" aria-hidden="true" />
+          <span class="break-words text-sm text-[var(--mn-ink-muted)]" :class="{ 'current-in-list': group.now && visibleGroupNodes(group).includes(group.now) }">
             {{ t("当前选择") }} · {{ proxyDisplayName(group.now || t("未选择")) }}
           </span>
         </summary>
-        <div class="proxy-node-list grid gap-2 md:grid-cols-3">
+        <TransitionGroup tag="div" name="choice" class="proxy-node-list grid md:grid-cols-2 xl:grid-cols-3">
           <button
             v-for="node in visibleGroupNodes(group)"
             :key="`${group.name}-${node}`"
-            class="proxy-node grid min-h-12 gap-1 rounded-[var(--mn-radius-md)] px-4 py-3 text-left text-sm"
+            class="proxy-node"
+            :aria-busy="pendingSelection?.group === group.name && pendingSelection.node === node || undefined"
             :aria-pressed="node === group.now"
             type="button"
             :disabled="node === group.now || group.type.toLowerCase() !== 'selector' || isRunning('proxy-groups-select') || isRunning('proxy-groups-refresh')"
             @click="selectNode(group, node)"
           >
             <span class="proxy-node-name break-words">{{ proxyDisplayName(node) }}</span>
-            <span v-if="node === group.now" class="proxy-node-selected mt-1 text-xs">{{ t("已选择") }}</span>
+            <span v-if="node === group.now" class="sr-only">{{ t("已选择") }}</span>
+            <Transition name="selection">
+              <Check v-if="node === group.now" class="node-mark" :size="19" aria-hidden="true" />
+            </Transition>
+            <Loader2 v-if="pendingSelection?.group === group.name && pendingSelection.node === node && node !== group.now"
+              class="node-mark motion-safe:animate-spin" :size="18" aria-hidden="true" />
             <span v-if="groupDelays.get(group.name)?.find((entry) => entry.node === node)" class="proxy-node-delay mt-1 text-xs text-[var(--mn-ink-muted)]">
               {{ sanitizeNodeText(groupDelays.get(group.name)?.find((entry) => entry.node === node)?.summary || "") }}
               · {{ nodeDelayQualityLabel(groupDelays.get(group.name)?.find((entry) => entry.node === node)?.quality || "failed") }}
             </span>
           </button>
-        </div>
+        </TransitionGroup>
         <Button v-if="remainingGroupNodes(group) > 0" class="mt-3 w-full" size="sm" variant="ghost" @click="showMoreNodes(group)">
           {{ t("显示更多节点（还有 {count} 个）", { count: remainingGroupNodes(group) }) }}
         </Button>
@@ -253,7 +260,7 @@ onBeforeUnmount(() => {
         </div>
         </details>
       </details>
-      <Button v-if="filteredGroups.length > visibleGroups.length" variant="outline" @click="extraGroupLimit += 8">
+      <Button v-if="filteredGroups.length > visibleGroups.length" variant="ghost" @click="extraGroupLimit += 8">
         {{ t("显示更多组（还有 {count} 组）", { count: filteredGroups.length - visibleGroups.length }) }}
       </Button>
     </div>
@@ -274,33 +281,61 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.proxy-node { border: 0; background: var(--mn-surface-sunken); color: var(--mn-ink-soft); cursor: pointer; transition: background-color 160ms ease-out; }
-.proxy-node[aria-pressed="true"] { background: var(--mn-accent-soft); color: var(--mn-primary-strong); }
+.proxy-groups-surface { gap: 12px; padding: 0; }
+.proxy-groups-surface[aria-busy="true"] { min-height: 68vh; align-content: start; }
+.proxy-groups-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.group-count { margin-inline-start: 8px; font-size: .8125rem; color: var(--mn-ink-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.proxy-groups-toolbar > button { min-height: 48px; min-width: 48px; padding: 0; }
+.proxy-group:first-child { border-top: 0; }
+.proxy-group-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 56px;
+  padding-block: 12px;
+  cursor: pointer;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.proxy-group-heading::-webkit-details-marker { display: none; }
+.proxy-group-heading > span { grid-column: 1; }
+.proxy-group-heading > svg { color: var(--mn-ink-muted); }
+.proxy-group[open] > summary > svg { transform: rotate(180deg); }
+.proxy-group[open] > summary .current-in-list { display: none; }
+.proxy-node-list { column-gap: 16px; }
+.proxy-node {
+  position: relative;
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  min-height: 52px;
+  padding: 12px 36px 12px 2px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--mn-ink-soft);
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.proxy-node-name { font-size: .9375rem; line-height: 1.55; }
+.proxy-node[aria-pressed="true"] { color: var(--mn-ink); font-weight: 650; }
 .proxy-node[aria-pressed="true"] > span { color: inherit; }
+.node-mark { position: absolute; inset-inline-end: 4px; align-self: center; color: var(--mn-signal); stroke-width: 2.5; }
 .proxy-node:disabled { cursor: default; }
-.proxy-node:disabled:not([aria-pressed="true"]) { opacity: .55; }
-.proxy-node:focus-visible { outline: 2px solid var(--mn-focus); outline-offset: 2px; }
-@media (hover: hover) { .proxy-node:hover:not(:disabled) { background: var(--mn-carrier-deep); } }
+.proxy-node[aria-busy="true"] { cursor: wait; color: var(--mn-primary-strong); }
+.proxy-group-heading:focus-visible, .proxy-node:focus-visible { outline: 2px solid var(--mn-focus); outline-offset: 2px; }
+@media (hover: hover) { .proxy-node:hover:not(:disabled) { background: var(--mn-surface-sunken); } }
+@media (prefers-reduced-motion: no-preference) {
+  .proxy-group-heading > svg { transition: transform 160ms ease-out; }
+  .choice-move { transition: transform 220ms var(--mn-motion-spring); }
+  .selection-enter-active { transition: transform 180ms var(--mn-motion-spring), opacity 120ms ease-out; }
+  .selection-enter-from { transform: translateX(-5px); opacity: 0; }
+}
 @media (max-width: 640px) {
-  .proxy-groups-surface { gap: 20px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-  .proxy-groups-toolbar { align-items: center; gap: 8px; }
-  .proxy-groups-toolbar h3 { font-size: .8125rem; font-weight: 500; color: var(--mn-ink-muted); }
-  .proxy-groups-toolbar > div:last-child { flex-wrap: wrap; gap: 4px; }
-  .proxy-groups-toolbar :deep(button) { min-height: 44px; padding-inline: 12px; }
-  .proxy-groups-search { position: relative; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .proxy-groups-search > span { text-align: end; font-size: .75rem; font-variant-numeric: tabular-nums; }
-  .proxy-group:first-child { padding-top: 0; border-top: 0; }
-  .proxy-group-heading h4 { font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere; }
   .proxy-group-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
-  .proxy-group-tools > p { grid-column: 1 / -1; font-size: .75rem; line-height: 1.6; }
+  .proxy-group-tools > p { grid-column: 1 / -1; font-size: .8125rem; line-height: 1.6; }
   .proxy-group-tools :deep(button) { min-width: 0; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
-  .proxy-node-list { gap: 0; }
-  .proxy-node { position: relative; min-width: 0; min-height: 60px; gap: 4px; padding: 14px 42px 14px 12px; border-bottom: 1px solid var(--mn-border); border-radius: 0; background: transparent; }
-  .proxy-node::after { content: ""; position: absolute; top: 22px; inset-inline-end: 14px; width: 14px; height: 14px; border: 1px solid var(--mn-ink-faint); border-radius: 50%; }
-  .proxy-node[aria-pressed="true"] { border-radius: 12px; border-bottom-color: transparent; background: var(--mn-surface-raised); color: var(--mn-ink); }
-  .proxy-node[aria-pressed="true"]::after { border-color: currentColor; background: currentColor; box-shadow: inset 0 0 0 3px var(--mn-surface-raised); }
-  .proxy-node-name { min-width: 0; overflow-wrap: anywhere; line-height: 1.6; }
-  .proxy-node-selected, .proxy-node-delay { margin-top: 0; line-height: 1.6; }
 }
 @media (forced-colors: active) {
   .proxy-node { border: 1px solid ButtonText; }

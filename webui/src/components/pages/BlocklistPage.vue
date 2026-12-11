@@ -274,7 +274,12 @@ async function updateCommunityBlocklist(): Promise<void> {
   await startBackgroundCli("block update", t('更新社区库'));
 }
 
-function requestUpdateCommunityBlocklist(): void {
+function requestUpdateCommunityBlocklist(event: MouseEvent): void {
+  const menu = (event.currentTarget as HTMLElement)?.closest("details");
+  if (menu) {
+    menu.open = false;
+    menu.querySelector("summary")?.focus({ preventScroll: true });
+  }
   pendingBlockAction.value = {
     key: "update-block",
     command: "block update",
@@ -331,13 +336,13 @@ async function confirmBlockAction(): Promise<void> {
   <div class="blocklist-page grid gap-4">
     <PageHeader :overline="t('规则')" :title="t('拦截规则')">
       <div class="flex flex-wrap items-center gap-2">
-        <Button variant="outline" :loading="isRunning('refresh-block')" @click="withAction('refresh-block', () => refreshBlock())"><RefreshCw :size="17" />{{ t('读取') }}</Button>
-        <Button :loading="isRunning('update-block')" @click="requestUpdateCommunityBlocklist"><DownloadCloud :size="17" />{{ t('更新社区库') }}</Button>
+        <Button size="icon" :aria-label="t('读取')" :title="t('读取')" variant="ghost" :loading="isRunning('refresh-block')" @click="withAction('refresh-block', () => refreshBlock())"><RefreshCw :size="18" aria-hidden="true" /></Button>
         <details class="config-action-menu">
           <summary>{{ t('更多') }}</summary>
           <div>
-        <Button variant="outline" :loading="isRunning('copy-blocklist-snapshot')" @click="withAction('copy-blocklist-snapshot', copyBlocklistSnapshot)"><Copy :size="17" />{{ snapshotCopied ? t('已复制快照') : t('复制快照') }}</Button>
-        <Button variant="outline" @click="openExternal(issueUrl(), t('黑名单变更 Issue'))"><Github :size="17" />{{ t('创建 Issue') }}</Button>
+            <Button variant="outline" :loading="isRunning('update-block')" @click="requestUpdateCommunityBlocklist"><DownloadCloud :size="17" />{{ t('更新社区库') }}</Button>
+            <Button variant="outline" :loading="isRunning('copy-blocklist-snapshot')" @click="withAction('copy-blocklist-snapshot', copyBlocklistSnapshot)"><Copy :size="17" />{{ snapshotCopied ? t('已复制快照') : t('复制快照') }}</Button>
+            <Button variant="outline" @click="openExternal(issueUrl(), t('黑名单变更 Issue'))"><Github :size="17" />{{ t('创建 Issue') }}</Button>
           </div>
         </details>
       </div>
@@ -356,34 +361,21 @@ async function confirmBlockAction(): Promise<void> {
     />
 
     <Card class="block-policy-surface grid gap-3">
-      <div class="block-policy-heading flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 class="text-base font-semibold">{{ t('策略') }}</h3>
-          <p class="mt-1 text-sm leading-6 text-[var(--mn-ink-muted)]">{{ blockSummary.summary }}</p>
-        </div>
-        <span
-          class="rounded px-2 py-1 text-xs font-medium"
-          :class="{
-            'mn-tone-ok': blockSummary.status === 'active',
-            'bg-[color-mix(in_srgb,var(--mn-oat)_55%,var(--mn-carrier))] text-[var(--mn-warning)]': blockSummary.status === 'partial',
-            'bg-[color-mix(in_srgb,var(--mn-coral)_55%,var(--mn-carrier))] text-[var(--mn-danger)]': blockSummary.status === 'empty',
-            'bg-[var(--mn-carrier-deep)] text-[var(--mn-ink-soft)]': blockSummary.status === 'disabled',
-          }"
-        >
-          {{ blockSummary.status === 'active' ? t('完整启用') : blockSummary.status === 'partial' ? t('部分启用') : blockSummary.status === 'empty' ? t('无有效规则') : t('已关闭') }}
-        </span>
-      </div>
+      <p role="status" class="text-sm leading-6"
+        :class="blockSummary.status === 'empty' ? 'text-[var(--mn-warning)]' : 'text-[var(--mn-ink-muted)]'">
+        {{ blockSummary.summary }}
+      </p>
       <div class="block-policy-controls grid gap-2 sm:grid-cols-2">
-        <Button :variant="state.blocklist.enabled ? 'default' : 'outline'" :loading="isRunning('toggle-block')" @click="requestToggleBlocklist">
+        <Button variant="ghost" :aria-pressed="state.blocklist.enabled" :loading="isRunning('toggle-block')" @click="requestToggleBlocklist">
           {{ isRunning('toggle-block') ? t('切换中') : state.blocklist.enabled ? t('黑名单已启用') : t('黑名单已关闭') }}
         </Button>
-        <Button :variant="state.blocklist.community ? 'default' : 'outline'" :loading="isRunning('toggle-community')" @click="requestToggleCommunity">
+        <Button variant="ghost" :aria-pressed="state.blocklist.community" :loading="isRunning('toggle-community')" @click="requestToggleCommunity">
           {{ isRunning('toggle-community') ? t('切换中') : state.blocklist.community ? t('社区库已启用') : t('社区库已关闭') }}
         </Button>
       </div>
-      <div class="block-policy-metrics grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+      <div class="block-policy-metrics grid gap-2 sm:grid-cols-3">
         <InsightChip
-          v-for="item in blockSummary.insights"
+          v-for="item in blockSummary.insights.slice(2)"
           :key="item.label"
           :label="item.label"
           :value="item.value"
@@ -461,18 +453,32 @@ async function confirmBlockAction(): Promise<void> {
 </template>
 
 <style scoped>
+.block-policy-controls > button {
+  justify-content: space-between;
+  padding-inline: 0;
+  gap: 8px;
+}
+.block-policy-controls > button::after {
+  content: "";
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 10px center, var(--mn-ivory) 6px, transparent 7px), var(--mn-border-strong);
+}
+.block-policy-controls > button[aria-pressed="true"]::after {
+  background: radial-gradient(circle at 24px center, var(--mn-ivory) 6px, transparent 7px), var(--mn-ink);
+}
+@media (forced-colors: active) {
+  .block-policy-controls > button[aria-pressed="true"] { outline: 2px solid Highlight; }
+}
 @media (max-width: 640px) {
   .blocklist-page { min-width: 0; gap: 24px; }
   .blocklist-page > :deep(.mn-page-header .mn-page-actions > div) { width: 100%; gap: 6px; }
   .blocklist-page > :deep(.mn-page-header button) { min-width: 0; min-height: 44px; padding-inline: 10px; white-space: normal; overflow-wrap: anywhere; }
   .block-policy-surface { gap: 16px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-  .block-policy-heading { align-items: flex-start; gap: 10px; }
-  .block-policy-heading > div { flex: 1 1 190px; min-width: 0; }
-  .block-policy-heading h3 { font-size: .75rem; font-weight: 500; color: var(--mn-ink-muted); }
-  .block-policy-heading p { margin-top: 8px; font-size: .9375rem; line-height: 1.6; color: var(--mn-ink); }
-  .block-policy-heading > span { flex: 0 1 auto; max-width: 100%; padding: 4px 8px; border-radius: 6px; line-height: 1.5; overflow-wrap: anywhere; }
-  .block-policy-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .block-policy-controls > :deep(button) { min-width: 0; min-height: 52px; padding: 10px; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+  .block-policy-controls { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 14px; }
+  .block-policy-controls > :deep(button) { min-width: 0; min-height: 52px; padding: 8px 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
   .block-policy-metrics { display: flex; flex-wrap: wrap; gap: 8px 16px; }
   .block-policy-metrics :deep(.mn-insight-chip) { min-width: 0; padding: 0; border: 0; background: transparent; line-height: 1.7; white-space: normal; overflow-wrap: anywhere; }
   .block-search-workspace { padding-top: 4px; }

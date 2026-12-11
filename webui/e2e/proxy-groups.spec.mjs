@@ -16,7 +16,7 @@ test("proxy groups are one tap away from the overview", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "代理组", exact: true })).toBeVisible();
 });
 
-test("the overview shortcut lets a translated choice submit raw selector and outbound tags", async ({ page }) => {
+test("the node tab lets a translated choice submit raw selector and outbound tags", async ({ page }) => {
   await page.addInitScript(() => {
     window.__proxyCommands = [];
     let current = "proxy";
@@ -44,7 +44,7 @@ test("the overview shortcut lets a translated choice submit raw selector and out
     };
   });
   await page.goto("/", { waitUntil: "networkidle" });
-  await page.getByRole("navigation", { name: "常用入口" }).getByRole("button", { name: "切换节点", exact: true }).click();
+  await navigateToPage(page, "proxies");
   await expect(page).toHaveURL(/#\/proxies$/);
   await expect(page.getByRole("heading", { name: "Google 服务", exact: true })).toBeVisible();
   await page.getByPlaceholder("搜索代理组或节点").fill("直连");
@@ -80,4 +80,66 @@ test("primary and subscription groups precede optional system groups", async ({ 
   await expect(page.getByRole("heading", { name: "Google 服务", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "显示更多组（还有 1 组）" }).click();
   await expect(page.getByRole("heading", { name: "Google 服务", exact: true })).toBeVisible();
+});
+
+test("selection feedback waits for readback and leaves the previous mark on mismatch", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    let selected = false;
+    window.ksu = {
+      spawn(command, _args, _options, callbackName) {
+        const respond = (output, code = 0) => {
+          const cb = window[callbackName];
+          if (output) cb.stdout.emit("data", output);
+          cb.emit("exit", code);
+        };
+        const snapshot = now => respond(JSON.stringify({
+          proxies: { proxy: { type: "Selector", now, all: ["North", "South"] } },
+        }));
+        setTimeout(() => {
+          if (command.includes("api select")) {
+            selected = true;
+            window.finishSelection = () => respond("ok");
+          } else if (command.includes("api proxies")) {
+            if (selected) window.finishRead = snapshot;
+            else snapshot("North");
+          } else respond("", 1);
+        }, 0);
+      },
+    };
+  });
+  await page.goto("/#/proxies", { waitUntil: "networkidle" });
+  const north = page.locator(".proxy-node").filter({ hasText: "North" });
+  const south = page.locator(".proxy-node").filter({ hasText: "South" });
+  await expect(north).toHaveAttribute("aria-pressed", "true");
+  const selectSouth = async (observed) => {
+    const originalY = (await south.boundingBox()).y;
+    await south.click();
+    await page.waitForFunction(() => typeof window.finishSelection === "function");
+    await expect(south).toHaveAttribute("aria-busy", "true");
+    // On the first selection there is no prior mismatch notice to dismiss.
+    if (observed === "North") expect((await south.boundingBox()).y).toBeCloseTo(originalY, 0);
+    await page.evaluate(() => {
+      window.finishSelection();
+      window.finishSelection = null;
+    });
+    await page.waitForFunction(() => typeof window.finishRead === "function");
+    await expect(south).toHaveAttribute("aria-busy", "true");
+    await expect(south).toHaveAttribute("aria-pressed", "false");
+    await expect(north).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate(now => {
+      window.finishRead(now);
+      window.finishRead = null;
+    }, observed);
+    await expect(south).not.toHaveAttribute("aria-busy", "true");
+  };
+  await selectSouth("North");
+  await expect(page.getByText("未能确认节点已切换，请刷新。")).toBeVisible();
+  await expect(north).toHaveAttribute("aria-pressed", "true");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await selectSouth("South");
+  await expect(south).toHaveAttribute("aria-pressed", "true");
+  await expect(south.locator(".node-mark")).toBeVisible();
+  await expect(north).toHaveAttribute("aria-pressed", "false");
+  expect(await south.locator(".node-mark").evaluate(el => el.getAnimations().length)).toBe(0);
 });

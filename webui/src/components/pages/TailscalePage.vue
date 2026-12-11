@@ -286,9 +286,8 @@ onActivated(() => { active = true; if (!edited.value) void read(); });
 <template>
   <div class="tailscale-page">
     <PageHeader title="Tailscale">
-      <Button variant="ghost" :disabled="locked || edited" :loading="loading" @click="read">
-        <RefreshCw :size="16" aria-hidden="true" />{{ t("重新读取") }}
-      </Button>
+      <Button size="icon" :aria-label="t('重新读取')" :title="t('重新读取')" variant="ghost" :disabled="locked || edited" :loading="loading" @click="read">
+        <RefreshCw :size="18" aria-hidden="true" /></Button>
     </PageHeader>
     <p v-if="!state.hasKsu" class="text-sm text-[var(--mn-ink-muted)]">
       {{ t("请在支持 KernelSU 异步接口的真机 WebUI 中接入。") }}
@@ -380,13 +379,13 @@ onActivated(() => { active = true; if (!edited.value) void read(); });
 <style scoped>
 .tailscale-page { display: grid; gap: var(--mn-section-gap); min-width: 0; max-width: 800px; margin-inline: auto; }
 .tailscale-page :deep(button) { overflow-wrap: anywhere; }
-.tailscale-page :deep(.tailscale-control) { border: 0; border-radius: var(--mn-radius-xl); padding: 24px 20px; background: var(--mn-surface-sunken); }
-.tailscale-page :deep(.control-icon) { width: 40px; height: 40px; border-radius: var(--mn-radius-md); color: var(--mn-ink); background: var(--mn-surface-raised); }
-.tailscale-page :deep(.control-status h2) { font-size: 20px; font-weight: 550; line-height: 1.4; letter-spacing: -.02em; }
+.tailscale-page :deep(.tailscale-control) { border: 0; border-radius: 0; padding: 6px 0; background: transparent; }
+.tailscale-page :deep(.control-icon) { width: 36px; height: 36px; color: var(--mn-ink-muted); background: transparent; }
+.tailscale-page :deep(.control-status h2) { font-size: 17px; font-weight: 500; line-height: 1.4; letter-spacing: -.02em; }
 .tailscale-page :deep(.control-actions) { margin-top: 20px; padding-top: 12px; }
 .tailscale-setup { display: grid; gap: var(--mn-section-gap); min-width: 0; }
 .tailscale-panel { display: grid; gap: 20px; min-width: 0; padding: 0; }
-.tailscale-method-heading h3 { margin: 0; color: var(--mn-ink); font-size: 20px; font-weight: 550; letter-spacing: -.02em; line-height: 1.4; }
+.tailscale-method-heading h3 { margin: 0; color: var(--mn-ink); font-size: 17px; font-weight: 500; letter-spacing: -.02em; line-height: 1.4; }
 .tailscale-method-heading p { margin: 8px 0 0; color: var(--mn-ink-muted); font-size: 14px; line-height: 1.7; }
 .tailscale-device-name { min-width: 0; max-width: 32rem; }
 .tailscale-primary-actions { display: grid; gap: 8px; max-width: 32rem; }

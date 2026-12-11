@@ -19,17 +19,16 @@ export type AboutCheck = {
 };
 
 export type AboutPathNode = {
-  index: string;
   label: string;
   code: string;
 };
 
 export function pathFlowNodes(): AboutPathNode[] {
   return [
-    { index: "01", label: "Android root", code: "ROOT" },
-    { index: "02", label: DATAPLANE_LABEL, code: "DATA" },
-    { index: "03", label: "sing-box", code: "CORE" },
-    { index: "04", label: t("策略 / 出口"), code: "OUT" },
+    { label: "Android root", code: "ROOT" },
+    { label: DATAPLANE_LABEL, code: "DATA" },
+    { label: "sing-box", code: "CORE" },
+    { label: t("策略 / 出口"), code: "OUT" },
   ];
 }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from "@/i18n";
-import { Activity, ArrowRight, Copy, Stethoscope } from "lucide-vue-next";
+import { Activity, Copy, Stethoscope } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import Badge from "@/components/ui/Badge.vue";
 import Button from "@/components/ui/Button.vue";
@@ -75,27 +75,14 @@ async function copyOverview(): Promise<void> {
         </Badge>
       </div>
       <ol class="mn-path-flow" :aria-label="t('MagicNet 透明代理数据面路径')">
-        <li
-          v-for="(node, index) in pathNodes"
-          :key="node.code"
-          class="mn-path-flow__node"
-        >
-          <span class="mn-path-flow__index" aria-hidden="true">{{ node.index }}</span>
-          <div class="mn-path-flow__body">
-            <strong>{{ node.label }}</strong>
-          </div>
-          <ArrowRight
-            v-if="index < pathNodes.length - 1"
-            class="mn-path-flow__arrow"
-            :size="16"
-            aria-hidden="true"
-          />
+        <li v-for="node in pathNodes" :key="node.code" class="mn-path-flow__node">
+          <strong>{{ node.label }}</strong>
         </li>
       </ol>
       <div class="mn-path-actions">
-        <Button variant="secondary" @click="emit('goto-tab', 'subs')">
+        <Button variant="ghost" @click="emit('goto-tab', 'subs')">
           <Activity :size="17" aria-hidden="true" />{{ t("去订阅") }} </Button>
-        <Button variant="secondary" @click="emit('goto-tab', 'health')">
+        <Button variant="ghost" @click="emit('goto-tab', 'health')">
           <Stethoscope :size="17" aria-hidden="true" />{{ t("去健康检查") }} </Button>
       </div>
     </Card>
@@ -167,11 +154,55 @@ async function copyOverview(): Promise<void> {
 .mn-path-page { display: grid; min-width: 0; gap: var(--mn-section-gap); }
 .mn-path-board { display: grid; gap: 20px; min-width: 0; overflow: visible; border: 0; background: transparent; box-shadow: none; }
 .mn-path-board__head { padding: 0; }
-.mn-path-flow { border: 0; }
-.mn-path-flow__node { min-height: 52px; padding: 10px 0; border: 0; gap: 12px; }
-.mn-path-flow__index { width: 32px; height: 32px; border: 0; border-radius: var(--mn-radius-md); background: var(--mn-surface-sunken); color: var(--mn-ink-muted); font-weight: 500; }
-.mn-path-flow__body strong { font-size: 16px; font-weight: 550; line-height: 1.5; }
-.mn-path-flow__arrow { transform: rotate(90deg); }
+.mn-path-flow {
+  display: grid;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  list-style: none;
+}
+.mn-path-flow__node {
+  position: relative;
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+}
+.mn-path-flow__node::before {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  margin-inline: auto;
+  border: 1.5px solid var(--mn-ink);
+  border-radius: 50%;
+  background: var(--mn-ivory);
+  content: "";
+}
+.mn-path-flow__node:not(:last-child)::after {
+  position: absolute;
+  inset-block: 50% -50%;
+  inset-inline-start: 5px;
+  border-inline-start: 1px solid var(--mn-border-strong);
+  content: "";
+}
+.mn-path-flow__node:first-child::before, .mn-path-flow__node:last-child::before { border-color: var(--mn-ink); background: var(--mn-ink); }
+.mn-path-flow__node strong { font-size: 15px; font-weight: 550; overflow-wrap: anywhere; }
+
+@media (min-width: 900px) {
+  .mn-path-flow { grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 16px 24px; }
+  .mn-path-flow__node { grid-template-columns: minmax(0, 1fr); grid-template-rows: 12px auto; gap: 8px; align-items: start; }
+  .mn-path-flow__node::before { margin-inline: 0; margin-block-start: 2px; }
+  .mn-path-flow__node:not(:last-child)::after {
+    inset-block: 6px auto;
+    inset-inline: 5px -5px;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--mn-border-strong);
+  }
+  .mn-path-flow__node strong { padding-inline-end: 12px; }
+}
 .mn-path-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .mn-path-actions > button { min-width: 0; min-height: 48px; }
 .mn-path-explanation { padding-inline: 0; border: 0; border-radius: 0; background: transparent; }

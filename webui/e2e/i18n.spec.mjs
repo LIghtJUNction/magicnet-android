@@ -19,7 +19,7 @@ for (const [browserLocale, language, overview, overviewHint] of [
 ]) {
   test.describe(browserLocale, () => {
     test.use({ locale: browserLocale });
-    test('detects language and translates every page without changing raw data', async ({ page }) => {
+    test('detects language and translates every page without changing raw data', async ({ page }, info) => {
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.goto('/');
@@ -50,7 +50,18 @@ for (const [browserLocale, language, overview, overviewHint] of [
           return found;
         });
         expect(untranslated, `${language}: ${tab}`).toEqual([]);
-        if (tab === 'about') await expect(page.locator('.mn-path-flow')).toBeVisible();
+        if (tab === 'about') {
+          const path = page.locator('.mn-path-flow');
+          await expect(path.locator('li')).toHaveCount(4);
+          expect(await path.evaluate((list) => {
+            const nodes = Array.from(list.children, (node) => node.getBoundingClientRect());
+            const horizontal = matchMedia('(min-width: 900px)').matches;
+            return nodes.slice(1).every((node, index) => horizontal
+              ? node.x > nodes[index].x && node.y === nodes[index].y
+              : node.y > nodes[index].y && node.x === nodes[index].x);
+          })).toBe(true);
+          await path.screenshot({ path: info.outputPath('traffic-path.png') });
+        }
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
         expect(overflow, `${language}: ${tab} horizontal overflow`).toBe(false);
       }

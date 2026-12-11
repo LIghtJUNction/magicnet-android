@@ -69,12 +69,12 @@ onUnmounted(() => {
           v-for="page in group.pages"
           :key="page.key"
           type="button"
-          :data-page="page.key"
+          :data-page="page.key" :title="t(page.hint)"
           :aria-current="page.key === currentPage ? 'page' : undefined"
           @click="selectPage(page.key)"
         >
           <component :is="page.icon" :size="21" aria-hidden="true" />
-          <span><strong>{{ t(page.label) }}</strong><small>{{ t(page.hint) }}</small></span>
+          <span><strong>{{ t(page.label) }}</strong><small class="sr-only">{{ t(page.hint) }}</small></span>
           <Check v-if="page.key === currentPage" :size="19" aria-hidden="true" />
         </button>
         </section>
@@ -100,15 +100,15 @@ onUnmounted(() => {
 .mn-sheet-header { flex: none; padding: 0 8px 18px; }
 .mn-sheet-header h2 { font-size: 20px; }
 .mn-workspace-sheet__pages { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 16px; }
-.mn-workspace-sheet__group + .mn-workspace-sheet__group { margin-top: 20px; }
+.mn-workspace-sheet__group + .mn-workspace-sheet__group { margin-top: 12px; }
 .mn-workspace-sheet__group > h3 { margin: 0; padding: 8px 16px; color: var(--mn-ink-muted); font-size: 11px; font-weight: 500; }
 .mn-workspace-sheet__pages button {
   display: flex;
   width: 100%;
-  min-height: 68px;
+  min-height: 50px;
   align-items: center;
   gap: 14px;
-  padding: 12px 16px;
+  padding: 8px 16px;
   border: 0;
   border-radius: var(--mn-radius-md);
   background: transparent;
@@ -120,7 +120,15 @@ onUnmounted(() => {
 .mn-workspace-sheet__pages button > span { display: grid; min-width: 0; flex: 1; gap: 4px; }
 .mn-workspace-sheet__pages strong { color: var(--mn-ink); font-size: 14px; font-weight: 550; }
 .mn-workspace-sheet__pages small { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.mn-workspace-sheet__pages button[aria-current="page"] { background: var(--mn-accent-soft); color: var(--mn-primary-strong); }
+.mn-workspace-sheet__pages button[aria-current="page"] { color: var(--mn-ink); }
+.mn-workspace-sheet__pages button[aria-current="page"]::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mn-signal);
+}
 .mn-workspace-sheet__pages button[aria-current="page"] strong { color: inherit; }
 .mn-workspace-sheet__pages button:active { background: var(--mn-surface-sunken); }
 .mn-workspace-sheet__pages button:focus-visible { outline-offset: -3px; }

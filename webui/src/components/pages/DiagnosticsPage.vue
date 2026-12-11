@@ -225,7 +225,7 @@ const healthLabels: Record<string, string> = { fail: "失败", warn: "注意", i
     <PageHeader :overline="t('诊断')" :title="t('诊断')">
       <template #actions>
         <Button :loading="isRunning('health')" @click="withAction('health', refreshDiagnostics)"><RefreshCw :size="17" />{{ t("健康检查") }}</Button>
-        <Button variant="outline" :loading="isRunning('ping')" @click="withAction('ping', () => refreshPing())"><RadioTower :size="17" />{{ t("连通性测试") }}</Button>
+        <Button variant="ghost" :loading="isRunning('ping')" @click="withAction('ping', () => refreshPing())"><RadioTower :size="17" />{{ t("连通性测试") }}</Button>
         <details class="config-action-menu">
           <summary>{{ t("更多") }}</summary>
           <div>
@@ -240,13 +240,13 @@ const healthLabels: Record<string, string> = { fail: "失败", warn: "注意", i
     <Card class="diagnostics-summary grid gap-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <h3 class="inline-flex items-center gap-2 text-base font-medium"><ShieldCheck :size="17" />{{ t("检查结果") }}</h3>
-        <Button size="sm" variant="outline" :disabled="!state.health.length" @click="copyHealthSummary"><Copy :size="15" />{{ healthSummaryCopied ? t("已复制") : t("复制摘要") }}</Button>
+        <Button v-if="state.health.length" size="sm" variant="ghost" @click="copyHealthSummary"><Copy :size="15" />{{ healthSummaryCopied ? t("已复制") : t("复制摘要") }}</Button>
       </div>
       <div class="rounded-md p-4" :class="statusToneClasses(healthSummary.level)" role="status">
         <p class="font-medium">{{ healthSummary.label }}</p>
         <p v-if="state.health.length" class="mt-2 text-sm leading-6">{{ healthSummary.detail }}</p>
       </div>
-      <div class="diagnostics-counts">
+      <div v-if="state.health.length" class="diagnostics-counts">
         <div v-for="status in ['fail', 'warn', 'info', 'ok']" :key="status">
           <p class="text-xs text-[var(--mn-ink-muted)]">{{ t(healthLabels[status]) }}</p>
           <p class="mt-2 text-2xl font-medium tabular-nums">{{ healthSummary.counts[status] }}</p>
@@ -256,7 +256,7 @@ const healthLabels: Record<string, string> = { fail: "失败", warn: "注意", i
 
     <section class="diagnostics-export" :aria-label="t('一键导出诊断包')">
       <div class="diagnostics-export-heading">
-        <Button :disabled="!state.hasKsu" :loading="isRunning('export-diagnostics')" @click="exportDiagnostics"><Download :size="17" />{{ t("一键导出诊断包") }}</Button>
+        <Button variant="secondary" :disabled="!state.hasKsu" :loading="isRunning('export-diagnostics')" @click="exportDiagnostics"><Download :size="17" />{{ t("一键导出诊断包") }}</Button>
       </div>
     <p class="text-sm leading-6 text-[var(--mn-ink-muted)]">{{ t("一个文件包含联网探测、路由、DNS、内核、订阅、恢复记录和日志；订阅凭据会自动遮蔽。") }}</p>
     <div v-if="exportedBundle" class="grid gap-2 rounded-md p-4" :class="statusToneClasses('ok')" role="status" data-testid="diagnostics-export-result">
@@ -399,7 +399,7 @@ const healthLabels: Record<string, string> = { fail: "失败", warn: "注意", i
 
 <style scoped>
 .diagnostics-page { min-width: 0; gap: 32px; }
-.diagnostics-summary { border: 0; border-radius: var(--mn-radius-lg); padding: 20px; background: var(--mn-surface-raised); }
+.diagnostics-summary { border: 0; padding: 0; background: transparent; }
 .diagnostics-summary > [role="status"] { padding: 0; border: 0; background: transparent; }
 .diagnostics-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding-top: 4px; }
 .diagnostics-counts > div + div { padding-left: 12px; border-left: 1px solid var(--mn-border); }
@@ -413,7 +413,7 @@ const healthLabels: Record<string, string> = { fail: "失败", warn: "注意", i
 .diagnostics-details :deep(.magic-card) { border: 0; background: transparent; }
 .diagnostics-page :deep(pre) { border: 0; overflow-wrap: anywhere; }
 @media (max-width: 380px) {
-  .diagnostics-summary { padding: 16px; }
+  .diagnostics-summary { gap: 12px; }
   .diagnostics-counts { gap: 8px; }
   .diagnostics-counts > div + div { padding-left: 8px; }
   .diagnostics-page :deep(.mn-page-actions) { width: 100%; }

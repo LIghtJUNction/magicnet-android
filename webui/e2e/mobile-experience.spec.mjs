@@ -145,8 +145,18 @@ test("application batches expose every result while selection remains limited to
   const rows = page.getByRole("checkbox", { name: /^选择 com\.example\.mobile\d{3}$/ });
   const more = page.getByRole("button", { name: /^显示更多应用/ });
   await expect(rows).toHaveCount(40);
+  const firstRow = page.locator(".apps-catalog-row").first();
+  await expect(page.locator(".apps-batch-actions, .apps-classify-action")).toHaveCount(0);
+  await firstRow.locator(".apps-policy-choice").click();
+  await expect(firstRow.locator(".apps-classify-action")).toHaveCount(3);
+  await expect(rows.first()).not.toBeChecked();
+  await firstRow.locator(".apps-policy-choice").click();
   await expect(page.getByText("已显示 40 / 135 个应用", { exact: true })).toBeVisible();
+  await rows.first().scrollIntoViewIfNeeded();
+  const before = await firstRow.boundingBox();
   await rows.first().check();
+  await expect(page.locator(".apps-batch-actions")).toBeVisible();
+  expect((await firstRow.boundingBox()).y).toBeCloseTo(before.y, 0);
   await page.getByRole("button", { name: "选择可见项", exact: true }).click();
   await expect(page.getByText("已选 40 个", { exact: true })).toBeVisible();
 

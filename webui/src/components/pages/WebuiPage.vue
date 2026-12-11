@@ -252,25 +252,19 @@ watch(() => [panel.value.name, panel.value.url, panel.value.sha256], () => {
 
 <template>
   <div class="mn-webui-page">
-    <PageHeader :overline="t('面板')" title="Zashboard">
-      <Button variant="ghost" @click="showMaintenance">{{ t("安装与修复") }}<ChevronDown :size="16" /></Button>
-    </PageHeader>
+    <PageHeader title="Zashboard" />
 
     <section class="mn-panel-launch" :aria-label="t('Zashboard 快捷入口')">
-      <div>
-        <p class="mn-panel-launch-title">{{ t("节点与连接，一键直达。") }}</p>
-        <p class="mn-panel-launch-description">{{ t("打开设备上的 Zashboard，自动填入本地 API 地址。") }}</p>
-      </div>
-        <div class="mn-panel-observation" :class="webuiInsightTone(panelInsight.status)">
-          <div class="mn-panel-observation-heading">
-            <p class="text-sm font-semibold">{{ panelInsight.title }}</p>
+      <div class="mn-panel-observation" :class="webuiInsightTone(panelInsight.status)">
+        <div class="mn-panel-observation-heading">
+          <p class="text-sm font-semibold">{{ panelInsight.title }}</p>
           <Badge v-if="verifyOutput" :tone="verifyFailed ? 'danger' : 'success'">{{ verifyFailed ? t("校验失败") : t("校验通过") }}</Badge>
-          </div>
-          <p class="mt-1 break-words text-sm leading-6 opacity-80">{{ panelInsight.detail }}</p>
         </div>
+        <p class="mt-1 break-words text-sm leading-6 opacity-80">{{ panelInsight.detail }}</p>
+      </div>
       <div class="mn-panel-launch-actions">
         <Button :disabled="!state.hasKsu" :loading="openingSingBoxUi" @click="openSingBoxUi('zashboard')"><PanelsTopLeft :size="18" />{{ openingSingBoxUi ? t("正在连接 Zashboard") : t("打开 Zashboard") }}<ArrowUpRight :size="17" /></Button>
-        <p>{{ t(state.hasKsu ? "本地运行，无需另外输入地址" : "在模块管理器中打开后可使用") }}</p>
+        <p v-if="!state.hasKsu">{{ t("在模块管理器中打开后可使用") }}</p>
         <div class="mn-panel-read-actions">
         <Button variant="outline" :loading="isRunning('webui-status')" @click="refreshWebui"><RefreshCw :size="17" />{{ t("读取") }}</Button>
         <Button variant="outline" :loading="isRunning('webui-verify')" @click="verifyWebui"><CheckCircle2 :size="17" />{{ t("校验面板") }}</Button>
@@ -362,10 +356,8 @@ watch(() => [panel.value.name, panel.value.url, panel.value.sha256], () => {
 </template>
 
 <style scoped>
-.mn-webui-page { display: grid; min-width: 0; gap: var(--mn-section-gap); }
-.mn-panel-launch { display: grid; min-width: 0; gap: 20px; padding: 24px 20px; border-radius: var(--mn-radius-xl); background: var(--mn-surface-sunken); }
-.mn-panel-launch-title { margin: 0; color: var(--mn-ink); font-size: 24px; font-weight: 550; letter-spacing: -.025em; line-height: 1.45; }
-.mn-panel-launch-description { margin: 8px 0 0; color: var(--mn-ink-muted); font-size: 14px; line-height: 1.7; }
+.mn-webui-page { display: grid; min-width: 0; gap: 18px; }
+.mn-panel-launch { display: grid; min-width: 0; gap: 24px; padding: 0; }
 .mn-panel-observation { display: grid; gap: 6px; min-width: 0; border: 0; border-radius: 0; padding: 0; background: transparent; }
 .mn-panel-observation-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .mn-panel-observation-heading > p { margin: 0; }

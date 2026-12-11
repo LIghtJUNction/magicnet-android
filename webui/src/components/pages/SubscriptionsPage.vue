@@ -7,7 +7,6 @@ import {
   Save,
   ShieldCheck,
   ChevronDown,
-  Plus,
   Settings2,
   Trash2,
 } from "lucide-vue-next";
@@ -423,7 +422,7 @@ async function copySummary(): Promise<void> {
     <PageHeader :title="t('订阅')">
       <template #actions>
         <Button variant="ghost" :disabled="!state.hasKsu" :loading="state.subscriptionReadStatus === 'loading' || isRunning('refresh-subs')" :aria-label="t('重新读取订阅状态')" @click="withAction('refresh-subs', () => refreshSubs())">
-          <RefreshCw :size="16" />{{ t("重新读取") }}
+          <RefreshCw :size="18" aria-hidden="true" />
         </Button>
 
       </template>
@@ -435,15 +434,13 @@ async function copySummary(): Promise<void> {
     </section>
 
     <section v-if="configured || dirty" class="subscription-overview">
-    <div v-if="configured || dirty" class="subscription-summary">
-      <span v-if="configured">{{ t("{value} 个来源", { value: sourceCount }) }}<span v-if="state.subscriptions.lastImportedCount > 0"> {{ t("· {value} 个节点", { value: state.subscriptions.lastImportedCount }) }}</span><span v-if="!subscriptionReady"> · {{ t("上次读取") }}</span></span>
-      <span v-if="dirty" class="unsaved-note">{{ t("有未保存的更改") }}</span>
-    </div>
-      <div v-if="configured" class="subscription-primary-actions">
-        <Button class="subscription-update-action" :loading="lifecycleRunning || isRunning('update-all')" :disabled="!canWrite || sourceWriteRunning" @click="updateSubscriptions">
-          <RefreshCw :size="16" />{{ t("更新订阅") }} </Button>
-        <Button ref="manageSourcesButton" variant="outline" :aria-expanded="editorOpen" aria-controls="subscription-editor" @click="openEditor">
-          <Plus :size="16" />{{ t("管理来源") }} </Button>
+      <div class="subscription-summary">
+        <span v-if="configured">
+          {{ t("{value} 个来源", { value: sourceCount }) }}
+          <span v-if="state.subscriptions.lastImportedCount > 0">{{ t("· {value} 个节点", { value: state.subscriptions.lastImportedCount }) }}</span>
+          <span v-if="!subscriptionReady"> · {{ t("上次读取") }}</span>
+        </span>
+        <span v-if="dirty" class="unsaved-note">{{ t("有未保存的更改") }}</span>
       </div>
     </section>
 
@@ -513,8 +510,14 @@ async function copySummary(): Promise<void> {
 
     <section v-show="configured" class="subscription-usage-workspace">
     <SubscriptionUsageList v-if="configured" :rows="usageRows" :local="isLocalSource" />
-    <p v-if="configured && !isLocalSource" class="usage-footnote">{{ t("用量与到期时间由服务商提供，更新订阅时同步。") }}</p>
     </section>
+
+    <div v-if="configured" class="subscription-primary-actions">
+        <Button class="subscription-update-action" :loading="lifecycleRunning || isRunning('update-all')" :disabled="!canWrite || sourceWriteRunning" @click="updateSubscriptions">
+          <RefreshCw :size="16" />{{ t("更新订阅") }} </Button>
+        <Button ref="manageSourcesButton" variant="ghost" :aria-expanded="editorOpen" aria-controls="subscription-editor" @click="openEditor">
+          {{ t("管理来源") }} </Button>
+      </div>
 
     <div class="subscription-settings">
       <details class="settings-section">
@@ -523,6 +526,7 @@ async function copySummary(): Promise<void> {
           <SubscriptionLifecycleRecord :configured="configured" compact />
           <ChevronDown :size="17" aria-hidden="true" />
         </summary>
+        <p v-if="configured && !isLocalSource" class="usage-footnote">{{ t("用量与到期时间由服务商提供，更新订阅时同步。") }}</p>
         <SubscriptionLifecycleRecord :configured="configured" />
       </details>
       <details class="settings-section">
@@ -557,15 +561,15 @@ async function copySummary(): Promise<void> {
 .subscription-read-notice h3 { margin: 0; font-size: .9375rem; font-weight: 600; }
 .subscription-read-notice p { margin: 8px 0 0; color: var(--mn-ink-muted); font-size: .875rem; line-height: 1.65; }
 .subscription-read-notice[data-read-status="error"] h3 { color: var(--mn-warning); }
-.subscription-summary { display: flex; align-items: center; gap: 12px; margin: 12px 0 20px; color: var(--mn-ink-muted); font-size: .875rem; }
-.subscription-summary > :last-child { margin-left: auto; }
-.unsaved-note { color: var(--mn-warning); }
+.subscription-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; color: var(--mn-ink-muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.unsaved-note { color: var(--mn-warning); font-size: .8125rem; font-weight: 500; }
 .subscription-feedback { margin: 20px 0; border-radius: var(--mn-radius-md); padding: 16px 20px; color: var(--mn-ink-soft); background: var(--mn-surface-sunken); font-size: .875rem; line-height: 1.65; overflow-wrap: anywhere; }
 .subscription-feedback[data-error="true"] { color: var(--mn-warning); }
 .subscription-feedback > p { margin: 0; }
 .subscription-recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .usage-footnote { margin: 0 0 28px; color: var(--mn-ink-muted); font-size: .8125rem; line-height: 1.6; }
-.source-editor { margin: 32px 0; padding: 24px; border-radius: var(--mn-radius-lg); background: var(--mn-surface-raised); scroll-margin-top: 120px; }
+.source-editor { margin: 24px 0 32px; scroll-margin-top: 120px; }
+.subscription-overview ~ .source-editor { padding-top: 22px; border-top: 1px solid var(--mn-border); }
 .editor-heading h3 { margin: 0; font-size: 1rem; font-weight: 600; }
 .editor-heading p { margin: 8px 0 0; color: var(--mn-ink-muted); font-size: .875rem; line-height: 1.65; }
 .source-textarea { margin-top: 20px; min-height: 144px; font-size: max(16px, .875rem); line-height: 1.7; overflow-wrap: anywhere; }
@@ -592,7 +596,6 @@ details[open] > summary > svg:last-child { transform: rotate(180deg); }
 .settings-section > summary > span:first-child > svg { flex: 0 0 auto; }
 .subscription-settings-content { display: grid; gap: 24px; padding: 8px 0 24px; }
 @media (max-width: 600px) {
-  .source-editor { padding: 20px; }
   .source-save-actions { order: 1; }
   .editor-actions { align-items: stretch; gap: 16px; }
   .source-import-actions, .source-save-actions { width: 100%; }
@@ -600,20 +603,15 @@ details[open] > summary > svg:last-child { transform: rotate(180deg); }
   .subscription-summary { flex-wrap: wrap; gap: 6px; }
 }
 
-.subscription-overview { margin: 20px 0 28px; }
-.subscription-primary-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.subscription-overview { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 8px 0 0; }
+.subscription-primary-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 24px; }
 .subscription-usage-workspace { min-width: 0; }
 @media (max-width: 640px) {
   .subscriptions-page { min-width: 0; }
-  .subscription-overview { display: grid; gap: 18px; margin: 20px 0 28px; }
-  .subscription-summary { align-items: baseline; flex-wrap: wrap; gap: 8px 14px; margin: 0; }
-  .subscription-summary > span:first-child { min-width: 0; color: var(--mn-ink); font-size: 1.125rem; line-height: 1.5; font-weight: 550; overflow-wrap: anywhere; }
-  .subscription-summary > :last-child { margin-left: 0; }
-  .subscription-summary .unsaved-note { font-size: .8125rem; line-height: 1.5; font-weight: 500; }
-  .subscription-primary-actions { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 10px; }
+  .subscription-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 0; }
+  .subscription-primary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .subscription-primary-actions > :deep(button) { min-width: 0; min-height: 52px; padding-inline: 14px; white-space: normal; overflow-wrap: anywhere; }
   .subscription-read-notice, .subscription-feedback { margin: 16px 0; padding: 16px; border-radius: 12px; }
-  .source-editor { margin: 24px 0 32px; padding: 22px 0 0; border-top: 1px solid var(--mn-border); border-radius: 0; background: transparent; }
   .editor-heading h3 { font-size: 1.0625rem; line-height: 1.5; }
   .editor-heading p { max-width: 36ch; font-size: .8125rem; line-height: 1.7; }
   .source-textarea { margin-top: 16px; min-height: 132px; border-radius: 12px; }

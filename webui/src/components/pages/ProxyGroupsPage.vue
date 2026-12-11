@@ -8,7 +8,7 @@ import RoutingEditor from "./RoutingEditor.vue";
 
 <template>
   <div class="proxy-groups-page grid gap-6">
-    <PageHeader :title="t('节点与代理组')" :description="t('为各类流量选择已有出口，或测速后切换节点。')" />
+    <PageHeader :title="t('节点与代理组')" />
     <section class="proxy-groups-workspace" :aria-label="t('代理组')">
       <ProxyGroupsPanel />
     </section>
@@ -21,7 +21,7 @@ import RoutingEditor from "./RoutingEditor.vue";
 
 <style scoped>
 @media (max-width: 640px) {
-  .proxy-groups-page { gap: 28px; min-width: 0; }
+  .proxy-groups-page { gap: 12px; min-width: 0; }
   .proxy-groups-workspace, .proxy-routing-workspace { min-width: 0; }
   .proxy-routing-workspace { border-top: 1px solid var(--mn-border); padding-top: 24px; }
   .proxy-measurement-workspace { border-radius: 0; border-inline: 0; background: transparent; }

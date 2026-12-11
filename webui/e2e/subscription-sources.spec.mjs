@@ -1,3 +1,4 @@
+import { navigateToPage } from "./navigation.mjs";
 import { expect, test } from "@playwright/test";
 import { subscriptionData } from "../machine-fixtures.mjs";
 
@@ -50,7 +51,7 @@ async function mount(page, { failClear = false, fromOverview = false } = {}) {
   }, { data: subscriptionData({ source_usage: [{ id: "a".repeat(64), index: 1, hostname: "provider.example", state: "cached", upload_bytes: 1, download_bytes: 2, total_bytes: 100, expire_epoch: null, updated_epoch: 1700000000 }] }), failClear });
   await page.goto(fromOverview ? "/" : "/#/subs", { waitUntil: "networkidle" });
   if (fromOverview) {
-    await page.getByRole("navigation", { name: "常用入口" }).getByRole("button", { name: "管理订阅", exact: true }).click();
+    await navigateToPage(page, "subs");
     await expect(page).toHaveURL(/#\/subs$/);
   }
   await expect.poll(() => page.evaluate(async () =>

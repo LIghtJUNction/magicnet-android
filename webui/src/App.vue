@@ -47,7 +47,7 @@ import { useTheme } from "@/composables/useTheme";
 import { useMobileKeyboard } from "@/composables/useMobileKeyboard";
 import { useDialogViewport } from "@/composables/useDialogViewport";
 import { restoreFocusAfterUpdate, trapFocusWithin } from "@/lib/focus";
-import { createRecoverablePage, prefetchPage } from "@/lib/recoverablePage";
+import { createRecoverablePage, prefetchPage, preparePage } from "@/lib/recoverablePage";
 
 type TabKey = "control" | "tailscale" | "about" | "config" | "apps" | "proxies" | "block" | "chain" | "subs" | "tools" | "health" | "terminal" | "webui" | "output";
 type WorkspaceKey = "run" | "route" | "configure" | "diagnose";
@@ -167,6 +167,10 @@ function writeTabToLocation(tab: TabKey, replace = false): void {
 }
 
 const activeTab = ref<TabKey>(readTabFromLocation() ?? "control");
+const dockIndex = computed(() => {
+  const index = primaryKeys.indexOf(activeTab.value);
+  return index < 0 ? primaryKeys.length : index;
+});
 const showAdvancedPages = ref(!primaryKeys.includes(activeTab.value));
 watch(activeTab, (tab) => {
   if (!primaryKeys.includes(tab)) showAdvancedPages.value = true;
@@ -211,10 +215,27 @@ function focusPageContent(): void {
   document.getElementById("mn-main")?.focus();
 }
 
-const statusMessage = computed(() => (state.task ? t("正在执行：{task}", { task: t(state.task) }) : t(state.notice)));
+// A finished command belongs to its page. The node list confirms a switch
+// from the subsequent snapshot, even when the command itself returned OK.
+const showCompletion = ref(true);
+watch(activeTab, () => { showCompletion.value = false; });
+watch(() => state.task, (task) => {
+  if (task) showCompletion.value = task !== t("切换代理节点") && task !== t("读取代理组");
+});
+const statusMessage = computed(() => {
+  if (state.task) return t("正在执行：{task}", { task: t(state.task) });
+  if (state.phase === "done" && !showCompletion.value && !state.backgroundTask.log) return "";
+  return t(state.notice);
+});
 const serviceStatus = computed(() => connectionPresentation(state.runtime, state.hasKsu, state.connectivity));
 const runtimeStateLabel = computed(() => serviceStatus.value.label);
 const routeStackState = computed(() => serviceStatus.value.routeState);
+// Node changes already announce pending selection in the affected row. Keep the list still.
+const showRuntimeBrief = computed(() => state.hasKsu && (
+  state.backgroundTask.status === "running" ||
+  (activeTab.value !== "proxies" && Boolean(state.task)) ||
+  (activeTab.value !== "control" && (routeStackState.value === "attention" || state.phase === "error"))
+));
 const transparentRouteData = computed(() => {
   if (state.runtime.transparentMode === "tun") return "magicnet0";
   if (state.runtime.transparentMode === "ebpf") return state.runtime.transparentEffectiveMode;
@@ -292,18 +313,37 @@ function scheduleNavigationReveal(): void {
 
 watch(locale, scheduleNavigationReveal, { flush: "post" });
 
-function setTab(tab: TabKey, options: { updateLocation?: boolean } = {}): void {
+const surface = ref<HTMLElement | null>(null);
+let navigationId = 0;
+let pageAnimation: Animation | undefined;
+
+async function setTab(tab: TabKey, options: { updateLocation?: boolean } = {}): Promise<void> {
+  const request = ++navigationId;
+  const previous = dockIndex.value;
   const changed = tab !== activeTab.value;
   if (changed) {
+    await preparePage(pageLoaders[tab]);
+    if (request !== navigationId) return;
     activeTab.value = tab;
     warmActiveTab(tab);
   }
   if (options.updateLocation !== false) writeTabToLocation(tab);
   void nextTick(() => {
+    if (request !== navigationId) return;
     // Cached long pages retain their height. Start explicit navigation at the
     // heading; browser history can still restore its own scroll position.
     if (changed && options.updateLocation !== false) {
       window.scrollTo({ top: 0, behavior: "instant" });
+    }
+    if (changed) {
+      pageAnimation?.cancel();
+      if (surface.value?.animate && matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+        const dx = Math.sign(dockIndex.value - previous) * 8;
+        pageAnimation = surface.value.animate([
+          { opacity: .72, transform: "translate3d(" + dx + "px, " + (dx ? 0 : 6) + "px, 0)" },
+          { opacity: 1, transform: "none" },
+        ], { duration: 205, easing: "cubic-bezier(.2,.76,.26,1)" });
+      }
     }
     scheduleNavigationReveal();
   });
@@ -550,9 +590,9 @@ onMounted(() => {
     });
   }
   const warm = () => {
-    prefetchTab("config");
+    prefetchTab("proxies");
+    prefetchTab("subs");
     prefetchTab("apps");
-    prefetchTab("health");
   };
   if (typeof requestIdleCallback === "function") idleWarmup = requestIdleCallback(warm, { timeout: 2500 });
   else delayedWarmup = window.setTimeout(warm, 800);
@@ -560,6 +600,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   navigationMounted = false;
+  navigationId++;
+  pageAnimation?.cancel();
   navigationObserver?.disconnect();
   if (navigationFrame !== undefined) window.cancelAnimationFrame(navigationFrame);
   if (idleWarmup !== undefined) window.cancelIdleCallback?.(idleWarmup);
@@ -579,26 +621,10 @@ onUnmounted(() => {
   <div class="mn-shell" :class="{ 'mn-keyboard-open': keyboardOpen }">
     <a class="mn-skip-link" href="#mn-main" @click.prevent="focusPageContent">{{ t('跳到页面内容') }}</a>
     <header class="mn-command-bar">
-      <div class="mn-brand-lockup">
-        <button
-          class="mn-brand-mark brand-mark"
-          type="button"
-          :aria-label="`MagicNet · ${t('返回运行总览')}`"
-          title="MagicNet"
-          @click="setTab('control')"
-        >
-          <img
-            :src="MAGICNET_LOGO_URL"
-            alt=""
-            width="42"
-            height="42"
-            decoding="async"
-          />
-        </button>
-        <div class="mn-brand-copy">
-          <h1>MagicNet</h1>
-          <p class="mn-header-page">{{ t(activeTabDefinition.label) }}</p>
-        </div>
+      <div class="mn-brand-copy">
+        <h1>
+          <button type="button" class="mn-brand-mark brand-mark" :aria-label="t('返回运行总览') + ' · MagicNet'" @click="setTab('control')">MagicNet</button>
+        </h1>
       </div>
 
       <div class="mn-global-actions">
@@ -655,7 +681,7 @@ onUnmounted(() => {
     </header>
 
     <section
-      v-if="state.hasKsu && (activeTab !== 'control' || state.task || state.backgroundTask.status === 'running')"
+      v-if="showRuntimeBrief"
       class="mn-runtime-brief"
       :data-state="routeStackState"
       role="status"
@@ -693,10 +719,10 @@ onUnmounted(() => {
               :aria-current="activeTab === item.key ? 'page' : undefined"
               @pointerenter="prefetchTab(item.key)"
               @focus="prefetchTab(item.key)"
-              @click="setTab(item.key)"
+              @pointerdown="prefetchTab(item.key)" @click="setTab(item.key)"
             >
               <component :is="item.icon" :size="18" aria-hidden="true" />
-              <span><strong>{{ t(item.key === 'proxies' ? '节点' : item.label) }}</strong><small>{{ t(item.hint) }}</small></span>
+              <span><strong>{{ t(item.key === 'proxies' ? '节点' : item.label) }}</strong><small class="sr-only">{{ t(item.hint) }}</small></span>
             </button>
           </div>
           <div class="mn-nav-more">
@@ -715,7 +741,7 @@ onUnmounted(() => {
                   :aria-current="activeTab === item.key ? 'page' : undefined"
                   @pointerenter="prefetchTab(item.key)"
                   @focus="prefetchTab(item.key)"
-                  @click="setTab(item.key)"
+                  @pointerdown="prefetchTab(item.key)" @click="setTab(item.key)"
                 >
                   <component :is="item.icon" :size="17" aria-hidden="true" />
                   <span>{{ t(item.label) }}</span>
@@ -725,7 +751,7 @@ onUnmounted(() => {
           </div>
         </nav>
         <button
-          v-if="state.hasKsu"
+          v-if="showRuntimeBrief"
           class="mn-rail-status"
           type="button"
           :data-state="routeStackState"
@@ -746,7 +772,7 @@ onUnmounted(() => {
 
       <main id="mn-main" class="mn-workspace-main" tabindex="-1">
         <!-- Preserve unfinished forms while switching pages. -->
-        <section class="page-surface" :data-page="activeTab">
+        <section ref="surface" class="page-surface" :data-page="activeTab">
           <Suspense>
             <KeepAlive :max="tabs.length">
               <component
@@ -763,7 +789,7 @@ onUnmounted(() => {
       </main>
     </div>
 
-    <nav v-show="!keyboardOpen" class="mobile-nav" :aria-label="t('MagicNet 移动导航')">
+    <nav v-show="!keyboardOpen" class="mobile-nav" :style="{ '--mn-index': dockIndex }" :aria-label="t('MagicNet 移动导航')">
       <button
         v-for="item in primaryTabs"
         :key="item.key"
@@ -771,13 +797,12 @@ onUnmounted(() => {
         :class="activeTab === item.key ? 'mn-nav-active' : 'mn-nav-idle'"
         type="button"
         :aria-current="activeTab === item.key ? 'page' : undefined"
-        @click="setTab(item.key)"
+        @pointerdown="prefetchTab(item.key)" @click="setTab(item.key)"
       >
-        <component :is="item.icon" :size="20" aria-hidden="true" />
         <span>{{ t(item.key === 'proxies' ? '节点' : item.label) }}</span>
       </button>
       <button type="button" :class="!primaryKeys.includes(activeTab) ? 'mn-nav-active' : 'mn-nav-idle'" :aria-label="t('更多功能')" :aria-current="!primaryKeys.includes(activeTab) ? 'page' : undefined" aria-haspopup="dialog" :aria-expanded="showMobilePages" @click="openMobilePages">
-        <MoreHorizontal :size="20" aria-hidden="true" /><span>{{ t('更多') }}</span>
+        <span>{{ t('更多') }}</span>
       </button>
     </nav>
 
@@ -805,7 +830,10 @@ onUnmounted(() => {
         >
           <div class="mn-sheet-header">
             <div>
-              <h2>{{ t('系统工具') }}</h2>
+              <h2 class="flex items-center gap-2">
+                <img :src="MAGICNET_LOGO_URL" alt="" width="28" height="28" decoding="async" />
+                {{ t('系统工具') }}
+              </h2>
             </div>
             <Button data-dialog-initial-focus variant="ghost" size="icon" :aria-label="t('关闭系统工具')" @click="closeUtilityMenu()">
               <X :size="18" aria-hidden="true" />

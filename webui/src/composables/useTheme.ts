@@ -58,8 +58,13 @@ export function useTheme() {
   /** Cycle light → dark → system → light */
   function cycleTheme(): void {
     const order: ThemePreference[] = ["light", "dark", "system"];
-    const idx = order.indexOf(preference.value);
-    setPreference(order[(idx + 1) % order.length]);
+    const advance = () => setPreference(order[(order.indexOf(preference.value) + 1) % order.length]);
+    if (document.startViewTransition && window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) {
+      // A second tap can skip the previous transition. Both updates still run.
+      void document.startViewTransition(advance).ready.catch(() => {});
+    } else {
+      advance();
+    }
   }
 
   function syncSystem(e?: MediaQueryListEvent): void {
