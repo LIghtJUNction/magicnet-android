@@ -95,11 +95,41 @@ fn active_intent(app: &App) -> Result<Value> {
 }
 
 pub(crate) fn status(app: &App) -> Result<Value> {
+    status_with_checkpoint_reader(app, |app| read(app, CHECKPOINT))
+}
+
+fn status_generation(app: &App) -> Result<Option<String>> {
+    // The subscription journal covers config/checkpoint publication and the
+    // later work-directory switch. Do not interpret a partially committed base.
+    if app
+        .moddir
+        .join(".state/sing-box/subscription-transaction")
+        .try_exists()
+        .map_err(|_| "override.io")?
+    {
+        return Err("override.busy");
+    }
+    base_generation(app)
+}
+
+fn status_with_checkpoint_reader(
+    app: &App,
+    checkpoint_reader: impl FnOnce(&App) -> Result<Option<Value>>,
+) -> Result<Value> {
+    let generation = status_generation(app)?;
     let desired = intent(app)?;
     let active = active_intent(app)?;
-    let checkpoint = read(app, CHECKPOINT)?;
+    let checkpoint = checkpoint_reader(app)?;
     let config = read(app, CONFIG)?;
-    let generation = base_generation(app)?;
+    // Use the same optimistic recheck as inspect rather than acquiring writer
+    // locks: save already owns both locks when it calls status, and read-only
+    // queries must not create lock files or wait for subscription activation.
+    if generation != status_generation(app)?
+        || checkpoint != read(app, CHECKPOINT)?
+        || config != read(app, CONFIG)?
+    {
+        return Err("override.busy");
+    }
     let replaced_base = base_replaced(generation.as_deref(), checkpoint.as_ref());
     let materialized = !replaced_base
         && checkpoint.as_ref().is_some_and(|saved| {
@@ -944,6 +974,90 @@ mod tests {
         assert_eq!(status(&app).unwrap()["pending"], true);
         fs::remove_dir_all(app.moddir).unwrap();
     }
+    #[test]
+    fn status_rejects_a_subscription_commit_between_checkpoint_and_generation_reads() {
+        let app = fixture();
+        save(
+            &app,
+            &json!({"expected_revision":0,"patch":{"log":{"level":"info"}}}),
+            false,
+        )
+        .unwrap();
+        activate_intent(&app, Some(1)).unwrap();
+        let generation_path = Path::new(".state/sing-box/subscription-work/full-base-generation");
+        crate::write_text_file(&app, generation_path, "old\n").unwrap();
+        materialize(&app).unwrap();
+        let effective = read(&app, CONFIG).unwrap().unwrap();
+        let result = status_with_checkpoint_reader(&app, |app| {
+            let checkpoint = read(app, CHECKPOINT)?;
+            // Complete the real writer operations at precisely the point where
+            // the reader has the old checkpoint but has not finished sampling.
+            let _lifecycle = crate::service::config_apply_lock(app).unwrap();
+            let journal = app.moddir.join(".state/sing-box/subscription-transaction");
+            fs::create_dir_all(&journal).unwrap();
+            crate::write_text_file(app, Path::new(CONFIG), &effective.to_string()).unwrap();
+            materialize_generation(app, Some("new")).unwrap();
+            crate::write_text_file(app, generation_path, "new\n").unwrap();
+            fs::remove_dir(journal).unwrap();
+            Ok(checkpoint)
+        });
+        assert_eq!(result, Err("override.busy"));
+        let settled = status(&app).unwrap();
+        assert_eq!(settled["materialized"], true);
+        assert_eq!(settled["pending"], false);
+        fs::remove_dir_all(app.moddir).unwrap();
+    }
+
+    #[test]
+    fn status_rechecks_checkpoint_when_a_same_generation_rollback_finishes() {
+        let app = fixture();
+        save(
+            &app,
+            &json!({"expected_revision":0,"patch":{"log":{"level":"info"}}}),
+            false,
+        )
+        .unwrap();
+        activate_intent(&app, Some(1)).unwrap();
+        let snapshot = runtime_snapshot(&app).unwrap().unwrap();
+        materialize(&app).unwrap();
+        let result = status_with_checkpoint_reader(&app, |app| {
+            let checkpoint = read(app, CHECKPOINT)?;
+            restore_runtime(app, snapshot)?;
+            Ok(checkpoint)
+        });
+        assert_eq!(result, Err("override.busy"));
+        let settled = status(&app).unwrap();
+        assert_eq!(settled["materialized"], false);
+        assert_eq!(settled["activation_blocked"], true);
+        fs::remove_dir_all(app.moddir).unwrap();
+    }
+
+    #[test]
+    fn status_does_not_reacquire_writer_locks_or_change_their_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let app = fixture();
+        let _lifecycle = crate::service::config_apply_lock(&app).unwrap();
+        let _override = lock(&app).unwrap();
+        let lock_paths = [".state/config-apply.lock", ".state/override.lock"];
+        for path in lock_paths {
+            fs::set_permissions(app.moddir.join(path), fs::Permissions::from_mode(0o400)).unwrap();
+        }
+        // save calls status while holding these exact guards. Reopening either
+        // flock would contend with this process's own open-file description.
+        status(&app).unwrap();
+        for path in lock_paths {
+            assert_eq!(
+                fs::metadata(app.moddir.join(path))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o400
+            );
+        }
+        fs::remove_dir_all(app.moddir).unwrap();
+    }
+
     #[test]
     fn inspections_do_not_create_observation_or_lock_files() {
         let app = fixture();

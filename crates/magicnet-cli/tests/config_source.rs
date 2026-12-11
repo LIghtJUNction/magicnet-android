@@ -235,3 +235,22 @@ fn override_status_tracks_the_current_subscription_base_generation() {
     assert_eq!(rebased["base_generation"], "new");
     assert_eq!(rebased["base"], config);
 }
+
+#[test]
+fn override_status_rejects_an_incomplete_subscription_transaction_without_writing() {
+    let f = Fixture::new();
+    let journal = f.0.join(".state/sing-box/subscription-transaction");
+    fs::create_dir_all(&journal).unwrap();
+    let out = f.cli(&["--json", "override", "status"]);
+    assert!(!out.status.success());
+    let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "override.busy");
+    assert_eq!(fs::read_dir(journal).unwrap().count(), 0);
+    for path in [
+        ".state/config-apply.lock",
+        ".state/override.lock",
+        ".state/machines",
+    ] {
+        assert!(!f.0.join(path).exists(), "status created {path}");
+    }
+}

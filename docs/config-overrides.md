@@ -48,6 +48,11 @@ Status reports pending materialization until the checkpoint belongs to the curre
 base generation, even if its effective JSON matches the imported base. A failure
 hold from an older generation does not block the new base. Missing generation
 markers retain legacy behavior; malformed markers report invalid state.
+Status reads reject an existing subscription journal with `override.busy` and
+recheck generation, checkpoint and config before returning. If these checks observe a concurrent commit
+or rollback changing the sampled files, they return `override.busy`; callers
+can retry after the writer finishes. This optimistic read does not acquire writer
+locks, wait for activation, create lock files or change their permissions.
 Ordinary repeated applies remain idempotent. The subscription journal backs up
 and restores the override checkpoint together with its configuration and source
 marker. A stopped import keeps its generation for the next startup; module
