@@ -45,6 +45,40 @@ ln -s "$(command -v jq)" "$MODDIR/bin/jq"
 # shellcheck disable=SC1091
 . "$ROOT/scripts/test-lib/proc-reader-hook.sh"
 
+# Refresh deadlines survive supervisor recreation without introducing a new
+# state file or waking repeatedly. Simulated clock; no network or real sleeps.
+(
+  export MODDIR="$fixture/deadline"
+  mkdir -p "$MODDIR/.state/sing-box"
+  status="$MODDIR/.state/sing-box/subscription-status"
+  now=1797007893
+  interval=43200
+  assert_delay() {
+    test "$(magicnet_subscription_refresh_initial_delay "$interval" "$now")" = "$1"
+  }
+  assert_delay 43200
+  printf 'attempt_epoch=%s\nsuccess_epoch=%s\n' "$((now-1000))" "$((now-900))" >"$status"
+  assert_delay 42300
+  printf 'attempt_epoch=%s\nsuccess_epoch=%s\n' "$((now-1000))" "$((now-10000))" >"$status"
+  assert_delay 42200
+  printf 'attempt_epoch=%s\nsuccess_epoch=%s\n' "$((now-62952))" "$((now-62952))" >"$status"
+  assert_delay 60
+  printf 'attempt_epoch=%s\nsuccess_epoch=%s\n' "$((now-43199))" "$((now-43199))" >"$status"
+  assert_delay 60
+  printf 'attempt_epoch=%s\nsuccess_epoch=0\n' "$((now+1))" >"$status"
+  assert_delay 43200
+  printf 'attempt_epoch=invalid\nsuccess_epoch=0\n' >"$status"
+  assert_delay 43200
+  printf 'attempt_epoch=0\nsuccess_epoch=0\n' >"$status"
+  assert_delay 43200
+  printf 'attempt_epoch=%s\nattempt_epoch=%s\n' "$((now-900))" "$((now-901))" >"$status"
+  assert_delay 43200
+  printf 'attempt_epoch=%s\nsuccess_epoch=0\n' "$((now-900))" >"$status"
+  test "$(magicnet_subscription_refresh_initial_delay "$interval" '')" = 43200
+  interval=86400
+  assert_delay 85500
+)
+
 # A completed process stop does not prove that the owned network resources
 # were removed. Preserve the cleanup result, including unknown ownership.
 (

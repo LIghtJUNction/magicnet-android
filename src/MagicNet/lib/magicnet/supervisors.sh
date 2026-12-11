@@ -1177,6 +1177,41 @@ magicnet_subscription_schedule_interval() {
     unset _schedule_file _schedule_value
 }
 
+# A supervisor restart must not reset a subscription's entire refresh period.
+# Use the newest recorded attempt/success, including failed attempts so an
+# unavailable provider is not hammered after repeated restarts. Missing or
+# invalid clock evidence keeps the ordinary interval; overdue work gets a
+# short startup grace rather than running inline with service startup.
+magicnet_subscription_refresh_initial_delay() (
+    _interval="$1"
+    _now="$2"
+    _status="$MODDIR/.state/sing-box/subscription-status"
+    if [ ! -f "$_status" ] || [ -L "$_status" ]; then
+        printf '%s\n' "$_interval"
+        return 0
+    fi
+    _delay=$(awk -F= -v now="$_now" -v interval="$_interval" '
+        $1 == "attempt_epoch" || $1 == "success_epoch" {
+            if (++seen[$1] > 1 || NF != 2 || $2 !~ /^[0-9]+$/ ||
+                length($2) > 12 || $2 + 0 > now + 0) invalid = 1
+            else if ($2 + 0 > last) last = $2 + 0
+        }
+        END {
+            if (now !~ /^[0-9]+$/ || length(now) > 12 ||
+                now + 0 <= 0 || invalid || last <= 0) {
+                printf "%.0f\n", interval
+            } else {
+                remaining = interval - (now - last)
+                printf "%.0f\n", remaining < 60 ? 60 : remaining
+            }
+        }
+    ' "$_status" 2>/dev/null) || _delay="$_interval"
+    case "$_delay" in
+        '' | *[!0-9]*) _delay="$_interval" ;;
+    esac
+    printf '%s\n' "$_delay"
+)
+
 magicnet_subscription_refresh_status() {
     _refresh_status_owner=$(magicnet_subscription_refresh_owner_file)
     _refresh_status_record=$(sed -n '1p' "$_refresh_status_owner" 2>/dev/null)
@@ -1355,7 +1390,7 @@ magicnet_subscription_refresh_start() {
         printf '%s\n' 'unset ENV BASH_ENV CDPATH GCONV_PATH NLSPATH HOSTALIASES'
         printf '%s\n' 'trap "" HUP'
         printf '%s\n' "trap 'test -z \"\${_refresh_child:-}\" || kill \"\$_refresh_child\" 2>/dev/null || true; exit 0' TERM INT"
-        printf 'sleep %s &\n' "$_refresh_seconds"
+        printf 'sleep %s &\n' "$(magicnet_subscription_refresh_initial_delay "$_refresh_seconds" "$(date +%s 2>/dev/null || true)")"
         printf '%s\n' "_refresh_child=\$!; wait \"\$_refresh_child\"; _refresh_child="
         printf '%s\n' "while [ ! -f \"\$MODDIR/disable\" ] && [ ! -f \"\$MODDIR/remove\" ]; do"
         printf '%s\n' "  \"\$MODDIR/cli\" sub update-all"
