@@ -1,4 +1,5 @@
-use serde_json::Value;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -142,4 +143,114 @@ fn malformed_source_is_unknown_without_disclosing_raw_data() {
     assert!(canonical.contains("state=unknown\n"));
     assert!(canonical.contains("configured_config_source=unknown\n"));
     assert!(canonical.contains("applied_config_source=unknown\n"));
+}
+
+#[test]
+fn override_status_tracks_the_current_subscription_base_generation() {
+    let f = Fixture::new();
+    let config = json!({"log":{"level":"info"}});
+    let patch = json!({"log":{"level":"info"}});
+    let hash = format!("{:x}", Sha256::digest(patch.to_string().as_bytes()));
+    let intent = json!({"schema":1,"revision":1,"patch":patch});
+    f.write(".config/sing-box/config.json", &config.to_string());
+    f.write(".config/magicnet/config-override.json", &intent.to_string());
+    f.write(
+        ".config/magicnet/config-override-active.json",
+        &intent.to_string(),
+    );
+    let mut checkpoint = json!({
+        "schema":1,"revision":1,"patch_hash":hash,
+        "base":{"log":{"level":"error"}},"effective":config,
+        "base_generation":"old"
+    });
+    let checkpoint_path = ".state/override-materialization/checkpoint.json";
+    f.write(checkpoint_path, &checkpoint.to_string());
+    let status = || {
+        let out = f.cli(&["--json", "override", "status"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"].clone()
+    };
+    // Legacy installations without a generation marker keep their old behavior.
+    assert_eq!(status()["materialized"], true);
+    f.write(
+        ".state/sing-box/subscription-work/full-base-generation",
+        "old\n",
+    );
+    assert_eq!(status()["pending"], false);
+    // A fresh base can have the same bytes as the previous override output.
+    f.write(
+        ".state/sing-box/subscription-work/full-base-generation",
+        "new\n",
+    );
+    assert_eq!(status()["materialized"], false);
+    assert_eq!(status()["pending"], true);
+    checkpoint["failed_revision"] = json!(1);
+    checkpoint["failed_patch_hash"] = checkpoint["patch_hash"].clone();
+    f.write(checkpoint_path, &checkpoint.to_string());
+    assert_eq!(status()["activation_blocked"], false);
+    // The hold still applies to the generation in which activation failed.
+    f.write(
+        ".state/sing-box/subscription-work/full-base-generation",
+        "old\n",
+    );
+    assert_eq!(status()["activation_blocked"], true);
+    f.write(
+        ".state/sing-box/subscription-work/full-base-generation",
+        "invalid generation\n",
+    );
+    let out = f.cli(&["--json", "override", "status"]);
+    assert!(!out.status.success());
+    let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "override.invalid_state");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("invalid generation"));
+    // Status inspection must not repair or replace the private checkpoint.
+    assert_eq!(
+        fs::read_to_string(f.0.join(checkpoint_path)).unwrap(),
+        checkpoint.to_string()
+    );
+
+    // Exercise startup's real materialization entry point with a local validator stub.
+    use std::os::unix::fs::PermissionsExt;
+    f.write("bin/sing-box", "#!/bin/sh\nexit 0\n");
+    fs::set_permissions(f.0.join("bin/sing-box"), fs::Permissions::from_mode(0o700)).unwrap();
+    f.write(
+        ".state/sing-box/subscription-work/full-base-generation",
+        "new\n",
+    );
+    let out = f.cli(&["__override-materialize"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(status()["materialized"], true);
+    assert_eq!(status()["pending"], false);
+    assert_eq!(status()["activation_blocked"], false);
+    let rebased: Value =
+        serde_json::from_str(&fs::read_to_string(f.0.join(checkpoint_path)).unwrap()).unwrap();
+    assert_eq!(rebased["base_generation"], "new");
+    assert_eq!(rebased["base"], config);
+}
+
+#[test]
+fn override_status_rejects_an_incomplete_subscription_transaction_without_writing() {
+    let f = Fixture::new();
+    let journal = f.0.join(".state/sing-box/subscription-transaction");
+    fs::create_dir_all(&journal).unwrap();
+    let out = f.cli(&["--json", "override", "status"]);
+    assert!(!out.status.success());
+    let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "override.busy");
+    assert_eq!(fs::read_dir(journal).unwrap().count(), 0);
+    for path in [
+        ".state/config-apply.lock",
+        ".state/override.lock",
+        ".state/machines",
+    ] {
+        assert!(!f.0.join(path).exists(), "status created {path}");
+    }
 }
