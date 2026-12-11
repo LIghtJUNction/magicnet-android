@@ -376,6 +376,7 @@ fn managed_name(name: &str) -> bool {
             && name.matches('/').count() == 1
             && name != "bin/magicnet-components")
             || [
+                "licenses/curl/",
                 "webroot/",
                 ".config/sing-box/zashboard/",
                 ".config/sing-box/rules/",
@@ -443,7 +444,9 @@ fn validate_manifest(bytes: &[u8], version: &str, architecture: &str) -> Result<
                 .filter(|size| *size <= MAX_COMPONENT)
                 .ok_or(INVALID)?;
             let mode = file.get("mode").and_then(Value::as_u64).ok_or(INVALID)?;
+            // Curl licenses travel with bin-curl, not with arbitrary components.
             if !managed_name(name)
+                || (name.starts_with("licenses/curl/") && id != "bin-curl")
                 || !names.insert(name)
                 || !hex_hash(file_digest)
                 || !matches!(mode, 0o644 | 0o755 | 0o600 | 0o700)
@@ -714,6 +717,125 @@ mod tests {
             validate_manifest(&serde_json::to_vec(&duplicate).unwrap(), "v1.5.20", "arm64")
                 .is_err()
         );
+    }
+
+    fn curl_license_manifest() -> Value {
+        let mut value = manifest();
+        let hash = "b".repeat(64);
+        let mut files = vec![serde_json::json!({
+            "path": "bin/curl", "sha256": hash, "size": 64, "mode": 0o755
+        })];
+        // Match the curl component layout produced by package-components.py.
+        for name in [
+            "Mozilla-CA-NOTICE.txt",
+            "OpenSSL-LICENSE.txt",
+            "build-provenance.json",
+            "curl-COPYING.txt",
+            "zlib-README.txt",
+        ] {
+            files.push(serde_json::json!({
+                "path": format!("licenses/curl/{name}"),
+                "sha256": hash, "size": 64, "mode": 0o644
+            }));
+        }
+        value["components"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "bin-curl", "sha256": hash, "size": 1024,
+                "asset": format!("MagicNet-component-bin-curl-{hash}.zip"),
+                "files": files
+            }));
+        value
+    }
+
+    #[test]
+    fn accepts_release_curl_licenses_without_requiring_retired_components() {
+        let mut value = curl_license_manifest();
+        assert!(
+            validate_manifest(&serde_json::to_vec(&value).unwrap(), "v1.5.20", "arm64").is_ok()
+        );
+        // A future curl notice stays within the same component-owned directory.
+        value["components"][1]["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "path": "licenses/curl/additional-NOTICE.txt",
+                "sha256": "b".repeat(64), "size": 64, "mode": 0o644
+            }));
+        assert!(
+            validate_manifest(&serde_json::to_vec(&value).unwrap(), "v1.5.20", "arm64").is_ok()
+        );
+    }
+
+    #[test]
+    fn rejects_curl_license_ownership_by_other_components() {
+        for owner in ["bin-jq", "webui", "curl", "bin-curl-extra"] {
+            let mut value = curl_license_manifest();
+            value["components"][1]["id"] = serde_json::json!(owner);
+            value["components"][1]["asset"] =
+                serde_json::json!(format!("MagicNet-component-{owner}-{}.zip", "b".repeat(64)));
+            assert_eq!(
+                validate_manifest(&serde_json::to_vec(&value).unwrap(), "v1.5.20", "arm64"),
+                Err(INVALID),
+                "{owner}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_curl_license_paths_outside_its_directory() {
+        for name in [
+            "licenses/curl",
+            "licenses/other/NOTICE",
+            "licenses/curl-extra/NOTICE",
+            "licenses/CURL/NOTICE",
+            "licenses/curl/../NOTICE",
+            "licenses/curl/./NOTICE",
+            "licenses/curl//NOTICE",
+            "/licenses/curl/NOTICE",
+            "licenses/curl/NOTICE\\other",
+        ] {
+            let mut value = curl_license_manifest();
+            value["components"][1]["files"][1]["path"] = serde_json::json!(name);
+            assert_eq!(
+                validate_manifest(&serde_json::to_vec(&value).unwrap(), "v1.5.20", "arm64"),
+                Err(INVALID),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_curl_license_symbolic_links() {
+        let mut value = curl_license_manifest();
+        value["components"][1]["files"][1]["mode"] = serde_json::json!(0o120777);
+        assert_eq!(
+            validate_manifest(&serde_json::to_vec(&value).unwrap(), "v1.5.20", "arm64"),
+            Err(INVALID)
+        );
+        assert!(validate_bytes(&zip(&[(
+            "licenses/curl/curl-COPYING.txt",
+            b"other-notice",
+            0o120777
+        )]))
+        .is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a built or checksum-verified release ZIP and expected identity"]
+    fn validates_supplied_release_core_archive() {
+        let path = std::env::var_os("MAGICNET_TEST_CORE_ZIP").expect("MAGICNET_TEST_CORE_ZIP");
+        let version =
+            std::env::var("MAGICNET_TEST_CORE_VERSION").expect("MAGICNET_TEST_CORE_VERSION");
+        let code = std::env::var("MAGICNET_TEST_CORE_VERSION_CODE")
+            .expect("MAGICNET_TEST_CORE_VERSION_CODE")
+            .parse()
+            .expect("numeric versionCode");
+        let architecture =
+            std::env::var("MAGICNET_TEST_CORE_ARCH").expect("MAGICNET_TEST_CORE_ARCH");
+        let result = validate_for_arch(Path::new(&path), &version, code, &architecture);
+        assert!(result.is_ok(), "release archive rejected: {result:?}");
     }
 
     #[test]

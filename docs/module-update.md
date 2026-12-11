@@ -128,3 +128,18 @@ Error codes include `invalid_request`, `busy`, `conflict`, `unavailable`,
 `invalid_release`, `integrity`, `invalid_archive`, `incompatible`, `no_space`,
 `io`, `interrupted`, `install_failed`, `staging_unverified` and
 `recovery_required`, all prefixed with `module-update.`.
+
+## Curl licenses and older updater versions
+
+The Rust updater preflight and Go installer must agree on curl license ownership.
+Safe regular files under `licenses/curl/` are valid only when declared by the
+`bin-curl` component. Other components and other `licenses/` subdirectories remain
+outside this permission. Path traversal, archive links, duplicate entries, file
+types, modes, sizes and manifest/hash checks retain their existing validation.
+
+The Rust allowlist in v1.9.9 and v1.9.10 omits this license directory and can reject
+an otherwise valid official package. If the installed updater rejects that package,
+download the official **full module ZIP** from
+[MagicNet releases](https://github.com/LIghtJUNction/MagicNet/releases) and upgrade
+through KernelSU Manager. Follow the manager's staging and reboot flow; use the
+full package without removing its license files or weakening archive checks.

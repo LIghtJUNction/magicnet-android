@@ -317,6 +317,19 @@ jobs:
           scripts/package-smoke.sh dist/MagicNet-full.zip
           cat dist/package-sizes.json >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify core archive with the in-app updater
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          export MAGICNET_TEST_CORE_ZIP="$PWD/dist/MagicNet-core.zip"
+          export MAGICNET_TEST_CORE_VERSION="$RELEASE_VERSION"
+          export MAGICNET_TEST_CORE_VERSION_CODE="$RELEASE_VERSION_CODE"
+          export MAGICNET_TEST_CORE_ARCH=arm64
+          cargo test --offline --locked -p magicnet-cli --bin magicnet-cli \
+            module_update::archive::tests::validates_supplied_release_core_archive \
+            -- --ignored --exact
+
       - name: Verify incremental MagicNet installer
         shell: bash
         run: |

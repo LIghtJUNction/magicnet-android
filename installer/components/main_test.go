@@ -111,6 +111,21 @@ func TestCurlLicenseManagedPathsRemainScoped(t *testing.T) {
 		}
 	}
 }
+func TestCurlLicenseManifestOwnership(t *testing.T) {
+	for _, owner := range []string{"bin-curl", "bin-jq", "webui", "curl", "bin-curl-extra"} {
+		t.Run(owner, func(t *testing.T) {
+			c, _ := part(t, owner, "licenses/curl/curl-COPYING.txt", "curl license")
+			err := manifestFixture(c).validate()
+			if owner == "bin-curl" && err != nil {
+				t.Fatalf("curl-owned license rejected: %v", err)
+			}
+			if owner != "bin-curl" && err == nil {
+				t.Fatal("another component claimed curl's license directory")
+			}
+		})
+	}
+}
+
 func TestUnchangedOldComponentIsReusedWithoutManifest(t *testing.T) {
 	c, _ := part(t, "engine", "bin/sing-box", "same")
 	o := optionsFixture(t, archiveFixture(t, t.TempDir(), manifestFixture(c), nil))

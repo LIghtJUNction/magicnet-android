@@ -112,7 +112,8 @@ func (m manifest) validate() error {
 		}
 		ids[c.ID] = true
 		for _, f := range c.Files {
-			if !managedName(f.Path) || names[f.Path] || !hexHash.MatchString(f.SHA256) ||
+			if !managedName(f.Path) || (strings.HasPrefix(f.Path, "licenses/curl/") && c.ID != "bin-curl") ||
+				names[f.Path] || !hexHash.MatchString(f.SHA256) ||
 				f.Size < 0 || f.Size > maxPayload || (f.Mode != 0o644 && f.Mode != 0o755 && f.Mode != 0o600 && f.Mode != 0o700) {
 				return fmt.Errorf("invalid component file: %q", f.Path)
 			}
