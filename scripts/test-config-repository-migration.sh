@@ -46,7 +46,8 @@ for previous in \
     dacc776dad4bd2519d5dd0dfbf3839713f9e438c:08996a10e24adc6ffb6a75f96d436a543264734d95f50f9952a7a265bb58213e \
     6b5f68a261818a4ffda6eb9a11b21eef9b755650:cda86a582c15e6976e6b9eb1e3c7a00811b6efea4e604bcf3f44ecae443a3db3 \
     ba5793b41fd06704102116fe2536eef5988f2905:e269e2303cf1e23d3b4ce69dcb7cca39f0f53dc647c5d03aace4c4bd7f986be0 \
-    da3d375d024e0982265bc67c48a87de7bb4f9424:fe741b83040191dfeca2543c6bd630d92b06a3e6e373506a2ee32cc87fc8c9b8; do
+    da3d375d024e0982265bc67c48a87de7bb4f9424:fe741b83040191dfeca2543c6bd630d92b06a3e6e373506a2ee32cc87fc8c9b8 \
+    e4ecf47499c35bf25e10d04257a21a4f7975ebad:eeffe5b7540c6a2f92629ba95a2488efcbcde553d9f70035d3e2ae8ecb65edbf; do
     printf '%s\n' \
         'MAGICNET_SINGBOX_CONFIG_REPO_URL=https://github.com/LIghtJUNction/MagicSingBox.git' \
         "MAGICNET_SINGBOX_CONFIG_REPO_REF=${previous%%:*}" \
@@ -59,10 +60,8 @@ for previous in \
     migrated_before="$(cat "$REPO_FILE")"
     magicnet_migrate_install_config_repository
     [ "$(cat "$REPO_FILE")" = "$migrated_before" ]
-done
-
-# A familiar repository/ref with an operator-supplied digest is still custom.
-for previous_ref in dacc776dad4bd2519d5dd0dfbf3839713f9e438c 6b5f68a261818a4ffda6eb9a11b21eef9b755650 ba5793b41fd06704102116fe2536eef5988f2905 da3d375d024e0982265bc67c48a87de7bb4f9424; do
+    # A known release ref with a custom digest must remain untouched.
+    previous_ref=${previous%%:*}
     printf '%s\n' \
         'MAGICNET_SINGBOX_CONFIG_REPO_URL=https://github.com/LIghtJUNction/MagicSingBox.git' \
         "MAGICNET_SINGBOX_CONFIG_REPO_REF=$previous_ref" \
