@@ -60,9 +60,17 @@ function choose(item: PaletteItem | undefined): void {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
+  if (event.key === "Tab") {
+    trapFocusWithin(event, dialog.value);
+    return;
+  }
   // Candidate navigation and cancellation belong to the input method until
-  // composition ends, just like the Enter key used to accept a candidate.
-  if (event.isComposing) return;
+  // composition ends. Keep Escape away from document-level menu handlers
+  // without cancelling the input method's default behavior.
+  if (event.isComposing) {
+    if (event.key === "Escape") event.stopPropagation();
+    return;
+  }
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
@@ -89,7 +97,6 @@ function handleKeydown(event: KeyboardEvent): void {
     choose(activeItem.value);
     return;
   }
-  if (event.key === "Tab") trapFocusWithin(event, dialog.value);
 }
 
 onMounted(() => {
