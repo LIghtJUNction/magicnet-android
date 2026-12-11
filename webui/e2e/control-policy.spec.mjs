@@ -153,7 +153,9 @@ test("overview acknowledges observed service changes and reads hotspot settings 
   await refresh.click();
   await expect(heading).toHaveText("已停止");
   await expect(signal).toHaveAttribute("data-signal", "stopped");
-  expect(await signal.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  // The reduced-motion media update and Vue state update may arrive in adjacent
+  // browser style frames; check the settled state instead of racing style recalculation.
+  await expect.poll(() => signal.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
   await expect(signal.locator(".mn-seam path").last()).toHaveCSS("stroke-dashoffset", "1px");
   await page.screenshot({ path: info.outputPath("service-stopped.png") });
   expect(await page.evaluate(() => window.__signalEvents)).toEqual(["active"]);
