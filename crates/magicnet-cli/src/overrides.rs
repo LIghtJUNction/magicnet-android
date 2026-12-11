@@ -99,11 +99,14 @@ pub(crate) fn status(app: &App) -> Result<Value> {
     let active = active_intent(app)?;
     let checkpoint = read(app, CHECKPOINT)?;
     let config = read(app, CONFIG)?;
-    let materialized = checkpoint.as_ref().is_some_and(|saved| {
-        saved.get("effective") == config.as_ref()
-            && saved["revision"] == desired["revision"]
-            && saved["patch_hash"] == patch_hash(&desired["patch"])
-    });
+    let generation = base_generation(app)?;
+    let replaced_base = base_replaced(generation.as_deref(), checkpoint.as_ref());
+    let materialized = !replaced_base
+        && checkpoint.as_ref().is_some_and(|saved| {
+            saved.get("effective") == config.as_ref()
+                && saved["revision"] == desired["revision"]
+                && saved["patch_hash"] == patch_hash(&desired["patch"])
+        });
     let empty = desired["patch"]
         .as_object()
         .is_some_and(|patch| patch.is_empty());
@@ -113,7 +116,7 @@ pub(crate) fn status(app: &App) -> Result<Value> {
         "materialized_revision":checkpoint.as_ref().and_then(|v| v["revision"].as_u64()),
         "configured":!empty, "materialized":materialized,
         "pending":!materialized && (!empty || checkpoint.is_some()),
-        "activation_blocked":checkpoint.as_ref().is_some_and(|v| activation_blocked(v, &desired)),
+        "activation_blocked":!replaced_base && checkpoint.as_ref().is_some_and(|v| activation_blocked(v, &desired)),
         "running_revision":null
     }))
 }
