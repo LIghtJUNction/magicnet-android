@@ -84,7 +84,7 @@ class ReleaseGateTests(unittest.TestCase):
             i for i, step in enumerate(jobs['build']['steps']) if step.get('id') == 'release_quality')]['if'])
         self.assertEqual(browser['steps'][0]['with']['ref'], jobs['build']['steps'][0]['with']['ref'])
         self.assertFalse(browser['steps'][0]['with']['persist-credentials'])
-        shard = next(step for step in browser['steps'] if step['name'] == 'Run full-suite shard')
+        shard = next(step for step in browser['steps'] if step.get('name') == 'Run full-suite shard')
         self.assertEqual(shard['run'], 'npm run test:ui -- --shard="$SHARD/3"')
         self.assertNotIn('continue-on-error', shard)
         gate = jobs['release-gate']
