@@ -392,6 +392,13 @@ magicnet_hotspot_watchdog_start() {
 }
 
 magicnet_hotspot_watchdog_start_unlocked() {
+    _hotspot_config_source=$(magicnet_singbox_config_source) || return 2
+    if [ "$_hotspot_config_source" = provider ]; then
+        # Do not repeatedly reapply the MagicNet hotspot template to a
+        # provider-owned configuration. Reclaim an older watcher as well.
+        magicnet_hotspot_watchdog_stop_unlocked
+        return $?
+    fi
     if magicnet_module_disabled || ! magicnet_hotspot_proxy_enabled || ! magicnet_kernel_running; then
         magicnet_hotspot_watchdog_stop_unlocked >/dev/null 2>&1 || true
         return 0

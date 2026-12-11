@@ -21,6 +21,7 @@ if shutil.which("busybox"):
     SHELLS.append(["busybox", "ash"])
 FIXTURE = r'''
 set -eu
+. "$PRIMITIVES_SOURCE"
 . "$NETWORK_SOURCE"
 magicnet_cmd_exists() { return 0; }
 magicnet_xtables_table_probe() {
@@ -181,6 +182,7 @@ class DNSOutputOrder(unittest.TestCase):
             state_file = directory / "xtables.json"
             state_file.write_text(json.dumps(state))
             env = dict(os.environ, MODDIR=tmp, PYTHON=sys.executable, MOCK=str(Path(__file__).resolve()),
+                       PRIMITIVES_SOURCE=str(NETWORK.with_name("primitives.sh")),
                        XTABLES_STATE=str(state_file), NETWORK_SOURCE=os.environ.get("NETWORK_SOURCE", str(NETWORK)),
                        MAGIC_DNS_CAPTURE="1", MAGIC_DNS_CAPTURE_PORT="1053",
                        MAGICNET_START_NETWORK_ATTEMPTS="2", MAGICNET_START_NETWORK_DELAY="0")

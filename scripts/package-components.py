@@ -222,6 +222,8 @@ def split(source: Path, helper: Path, output: Path, repository: str, arch: str) 
             if name == ".config/sing-box/subscription-trust.list" or name.startswith(
                     ".config/sing-box/subscription-trust.list/"):
                 raise ValueError("Input contains device subscription trust policy; run the archive sanitizer")
+            if name in ("bin/ecapture", "ecapture.version"):
+                raise ValueError("Retired eCapture component is present; run the archive sanitizer")
             if info.is_dir():
                 continue
             if name in (MANIFEST, HELPER) or "# Component bootstrap:" in (

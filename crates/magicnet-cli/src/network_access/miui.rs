@@ -1,5 +1,3 @@
-/tmp/magicnet-index-t6meoz4b/format.rs:
-
 //! Capability-probed MIUI Network Assistant rules, limited to Google identities.
 //!
 //! The known MIUI 12 provider has paired query/update paths for its persistent

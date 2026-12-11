@@ -157,9 +157,24 @@ magicnet_refresh_install_config() (
 
     # Never use the installed config as the template, including in-place flashes.
     magicnet_stage_install_config "$_refresh_work" || return 1
+    cp "$_refresh_candidate" "$_refresh_work/packaged-template.json" || return 1
+    _refresh_policy=magicnet
+    _refresh_policy_file="${MODDIR}/.state/sing-box/subscription-work/config-source"
+    if [ -e "$_refresh_policy_file" ] || [ -L "$_refresh_policy_file" ]; then
+        [ -f "$_refresh_policy_file" ] && [ ! -L "$_refresh_policy_file" ] || return 1
+        case "$(stat -c '%s' "$_refresh_policy_file")" in 8 | 9) ;; *) return 1 ;; esac
+        _refresh_policy=$(awk 'NR == 1 && ($0 == "magicnet" || $0 == "provider") { value=$0; next }
+            { invalid=1 } END { if (NR == 1 && !invalid) print value; else exit 1 }' "$_refresh_policy_file") || return 1
+    fi
     _refresh_cached="${MODDIR}/.state/sing-box/subscription-work/outbounds.json"
     _refresh_restored=0
-    if [ -s "$_refresh_cached" ] || [ -s "$_refresh_previous" ]; then
+    if [ "$_refresh_policy" = provider ]; then
+        # The source choice is not an instruction to replace committed policy.
+        # Preserve the validated provider generation across module upgrades.
+        [ -f "$_refresh_previous" ] && [ ! -L "$_refresh_previous" ] || return 1
+        cp "$_refresh_previous" "$_refresh_candidate" || return 1
+        _refresh_restored=1
+    elif [ -s "$_refresh_cached" ] || [ -s "$_refresh_previous" ]; then
         . "${MODDIR}/lib/magicnet_singbox_subscribe.sh" || return 1
         for _refresh_source in "$_refresh_cached" "$_refresh_previous"; do
             [ -f "$_refresh_source" ] && [ ! -L "$_refresh_source" ] || continue
@@ -206,12 +221,28 @@ magicnet_refresh_install_config() (
             chmod 600 "$_refresh_work/previous.json" &&
             mv -f "$_refresh_work/previous.json" "$_refresh_backup" || return 1
     fi
+    _refresh_template="${MODDIR}/lib/magicnet/default-sing-box.json"
+    [ ! -L "${MODDIR}/lib" ] && [ ! -L "${_refresh_template%/*}" ] && [ ! -L "$_refresh_template" ] || return 1
+    mkdir -p "${_refresh_template%/*}" || return 1
+    chmod 644 "$_refresh_work/packaged-template.json" &&
+        mv -f "$_refresh_work/packaged-template.json" "$_refresh_template" || return 1
     chmod 600 "$_refresh_candidate" &&
         mv -f "$_refresh_candidate" "$_refresh_config" || return 1
+    if [ "$_refresh_policy" = magicnet ]; then
+        _refresh_generation_dir="${MODDIR}/.state/sing-box/subscription-work"
+        [ ! -L "$_refresh_generation_dir" ] || return 1
+        mkdir -p "$_refresh_generation_dir" || return 1
+        printf '%s\n' magicnet >"${_refresh_generation_dir}/config-source.install.$$" &&
+            mv -f "${_refresh_generation_dir}/config-source.install.$$" "${_refresh_generation_dir}/config-source" || return 1
+        printf 'install-%s-%s\n' "$(date +%s)" "$$" >"${_refresh_generation_dir}/full-base-generation.install.$$" &&
+            mv -f "${_refresh_generation_dir}/full-base-generation.install.$$" "${_refresh_generation_dir}/full-base-generation" || return 1
+    fi
     # The full file now belongs to the new managed template, not a stale import.
     rm -f "${MODDIR}/.config/sing-box/standalone-config" \
         "${_refresh_config}.update" || return 1
-    if [ "$_refresh_restored" = 1 ]; then
+    if [ "$_refresh_policy" = provider ]; then
+        info "Preserved the provider configuration and installed the new MagicNet fallback template."
+    elif [ "$_refresh_restored" = 1 ]; then
         info "Rebuilt the complete sing-box config from the new template with saved subscription nodes."
     else
         info "Installed the new sing-box template; saved subscriptions will be prepared at startup."

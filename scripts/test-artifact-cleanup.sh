@@ -19,6 +19,9 @@ printf '[prop]\nid = "MagicNet"\n' > "$KAM_PROJECT_ROOT/kam.toml"
 printf '{}\n' > "$test_root/source/.config/sing-box/.dns-test.json"
 
 removed_entries=(
+    'bin/ecapture'
+    'ecapture.version'
+    '.cache/assets/ecapture.archive'
     '.git/config'
     '.gitignore'
     '.gitattributes'

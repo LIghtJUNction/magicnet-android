@@ -265,7 +265,7 @@ cannot close the real-device Play/GMS issue.
 ## Installation, deadlines and reports
 
 A separate test ZIP replaces ABI-specific payloads before the real KernelSU
-installation. CLI, core, jq and yq are required, with eCapture/Proxylink replaced
+installation. CLI, core, jq and yq are required, with Proxylink replaced
 when bundled. The production ARM64 archive remains unchanged; fixture preparation
 and lifecycle checks reject missing or incompatible runtime payloads. `ksud` is staged under `/sdcard/Download/MagicNet`, then copied to its
 actual executable userspace destination; `/sdcard` is not used as executable storage.

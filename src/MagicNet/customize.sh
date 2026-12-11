@@ -84,6 +84,7 @@ MAGICNET_INSTALL_MIGRATION_ITEMS='.config/sing-box/config.json
 .state/sing-box/subscription-work
 .state/sing-box/subscription-status
 .state/sing-box/selector-selections.json
+.state/override-materialization
 .state/transparent-mode
 .state/network-access-recovery
 .state/directory-migration
@@ -529,6 +530,16 @@ magicnet_prune_legacy_capture_residue() {
 }
 
 magicnet_prune_legacy_capture_residue
+
+# Retire owned executables/build caches on in-place upgrades. Keep user logs.
+magicnet_prune_retired_tools() (
+  for _parent in "$MODPATH" "$MODPATH/bin" "$MODPATH/.cache" "$MODPATH/.cache/assets"; do
+    [ ! -L "$_parent" ] || return 1
+  done
+  rm -f "$MODPATH/bin/ecapture" "$MODPATH/ecapture.version" \
+    "$MODPATH/.cache/assets/ecapture.archive"
+)
+magicnet_prune_retired_tools || abort "! failed to remove retired diagnostic tools"
 magicnet_set_default_core sing-box
 
 # Set permissions.

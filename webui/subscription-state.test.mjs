@@ -75,3 +75,28 @@ test("malformed private snapshots and contradictory status fields fail closed", 
     assert.equal(parseMachineSubscription(text), null);
   }
 });
+
+test("configuration selection and the applied source remain distinct", () => {
+  const data = subscriptionData();
+  Object.assign(data.configuration, { config_source: "provider", applied_config_source: "magicnet" });
+  const parsed = parseMachineSubscription(envelope("sub.inspect", data));
+  assert.equal(parsed.configSource, "provider");
+  assert.equal(parsed.appliedConfigSource, "magicnet");
+  assert.equal(parsed.sourceMode, "url", "URL/local input mode is independent of configuration ownership");
+  data.configuration.applied_config_source = null;
+  assert.equal(parseMachineSubscription(envelope("sub.inspect", data)).appliedConfigSource, null);
+});
+
+test("missing source capability stays unknown and malformed values reject the snapshot", () => {
+  const previous = parseMachineSubscription(subscriptionSnapshot());
+  assert.equal(previous.configSource, null);
+  assert.equal(previous.appliedConfigSource, null);
+  for (const [key, invalid] of [
+    ["config_source", "auto"], ["config_source", true], ["config_source", null],
+    ["applied_config_source", "running"], ["applied_config_source", false],
+  ]) {
+    const data = subscriptionData();
+    data.configuration[key] = invalid;
+    assert.equal(parseMachineSubscription(envelope("sub.inspect", data)), null);
+  }
+});

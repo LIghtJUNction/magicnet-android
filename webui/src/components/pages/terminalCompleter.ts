@@ -62,20 +62,6 @@ export const CLI_COMMAND_TREE: readonly CommandDoc[] = [
   { name: "speedtest", description: "执行代理下载测速" },
   { name: "topology", description: "分析当前网络拓扑结构与路由分流路径" },
   {
-    name: "ecapture",
-    syntax: "{status|version|tls|pcap...}",
-    description: "eBPF 免证书 HTTPS/TLS 抓包与审计",
-    children: [
-      { name: "status", description: "检查 eCapture 运行环境" },
-      { name: "version", description: "查看 eCapture 版本" },
-      { name: "tls", syntax: "[seconds] [pid|all] [uid|all]", description: "抓取 TLS 明文流量" },
-      { name: "gotls", syntax: "[seconds] [pid|all] [uid|all]", description: "抓取 Go TLS 流量" },
-      { name: "nspr", syntax: "[seconds] [pid|all] [uid|all]", description: "抓取 NSPR / NSS 流量" },
-      { name: "pcap", syntax: "[seconds] <ifname>", description: "抓取指定网卡 PCAP 数据包" },
-      { name: "help", description: "查看 eCapture 抓包说明" },
-    ],
-  },
-  {
     name: "sysroute",
     syntax: "{list|snapshot...}",
     description: "系统 IP 规则与路由表诊断",

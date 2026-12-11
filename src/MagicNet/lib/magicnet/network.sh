@@ -303,6 +303,13 @@ magicnet_dns_capture_port() {
 }
 
 magicnet_dns_capture_bypass_uids() {
+    # Saved app bypass membership belongs to the MagicNet policy base.
+    # Keep it for a future switch back, but never apply it to provider DNS.
+    case "$(magicnet_singbox_config_source)" in
+    provider) return 0 ;;
+    magicnet) ;;
+    *) return 1 ;;
+    esac
     _dns_bypass_uid_file="${MODDIR}/.state/app-policy/exclude-uids.list"
     [ -f "$_dns_bypass_uid_file" ] || {
         unset _dns_bypass_uid_file
@@ -326,11 +333,12 @@ magicnet_dns_capture_singbox_udp_marked() {
         unset _dns_marked_config _dns_marked_jq
         return 1
     }
-    "$_dns_marked_jq" -e --argjson dns_capture_singbox_mark "$(magicnet_dns_capture_singbox_mark)" \
-        'any((.dns.servers // [])[]?; .type == "udp" and .routing_mark == $dns_capture_singbox_mark)' \
-        "$_dns_marked_config" >/dev/null 2>&1
+    _dns_marked_filter="$(magicnet_lib_dir)/dns_socket_mark.jq"
+    "$_dns_marked_jq" -e --arg operation probe \
+        --argjson dns_capture_singbox_mark "$(magicnet_dns_capture_singbox_mark)" \
+        -f "$_dns_marked_filter" "$_dns_marked_config" >/dev/null 2>&1
     _dns_marked_rc=$?
-    unset _dns_marked_config _dns_marked_jq
+    unset _dns_marked_config _dns_marked_jq _dns_marked_filter
     return "$_dns_marked_rc"
 }
 
@@ -488,7 +496,7 @@ magicnet_enable_dns_capture() {
     esac
 
     _dns_capture_port="$(magicnet_dns_capture_port)"
-    _dns_capture_bypass_uids="$(magicnet_dns_capture_bypass_uids)"
+    _dns_capture_bypass_uids="$(magicnet_dns_capture_bypass_uids)" || return 1
     _dns_capture_singbox_mark="$(magicnet_dns_capture_singbox_mark)"
     _dns_capture_singbox_marked=0
     magicnet_dns_capture_singbox_udp_marked && _dns_capture_singbox_marked=1

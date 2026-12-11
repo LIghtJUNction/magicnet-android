@@ -15,6 +15,7 @@ if shutil.which("busybox"):
     SHELLS.append(["busybox", "ash"])
 FIXTURE = r'''
 set -eu
+. "$PRIMITIVES_SOURCE"
 . "$NETWORK_SOURCE"
 magicnet_cmd_exists() { return 0; }
 magicnet_transparent_mode() { printf '%s\n' "${MODE:-tun}"; }
@@ -79,6 +80,7 @@ class DNSCaptureFastPath(unittest.TestCase):
             calls = directory / "calls"
             calls.touch()
             env = dict(os.environ, MODDIR=tmp, CALLS=str(calls),
+                       PRIMITIVES_SOURCE=str(ROOT / "src/MagicNet/lib/magicnet/primitives.sh"),
                        NETWORK_SOURCE=str(ROOT / "src/MagicNet/lib/magicnet/network.sh"),
                        MAGIC_DNS_CAPTURE="1", MAGIC_DNS_CAPTURE_PORT="1053")
             env.update(overrides)

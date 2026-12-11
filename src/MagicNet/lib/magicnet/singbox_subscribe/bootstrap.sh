@@ -26,21 +26,34 @@ magicnet_singbox_config_has_nodes() {
         unset _config _node_jq
         return 1
     }
-    # Parse outbound objects, not an arbitrary occurrence in a long JSON line.
-    # KernelSU's BusyBox grep can fault before reaching a late node tag.
-    "$_node_jq" -e 'any(.outbounds[]?;
-      .type == "vless" or .type == "hysteria2" or .type == "trojan"
-      or .type == "vmess" or .type == "shadowsocks" or .type == "wireguard"
-      or .type == "tuic" or .type == "anytls" or .type == "socks")' "$_config" >/dev/null 2>&1 &&
-        {
-            # A validated previous-generation cache must remain usable offline.
-            # Subscription regeneration upgrades the maintained test interval.
-            magicnet_singbox_ai_selectors_canonical "$_config" ||
-                magicnet_singbox_ai_selectors_canonical "$_config" \
-                    "https://www.gstatic.com/generate_204" "3m"
-        }
+    _node_source=$(magicnet_singbox_config_source) || {
+        unset _config _node_jq _node_source
+        return 1
+    }
+    # Provider groups need not use MagicNet's managed names. This is only a
+    # node-presence test; the locked sing-box check validates actual protocols.
+    if [ "$_node_source" = provider ]; then
+        "$_node_jq" -e 'any(.outbounds[]?;
+          (.server | type == "string" and length > 0)
+          and (.type | type == "string" and length > 0)
+          and (.type | IN("direct","selector","urltest","block","dns") | not))' \
+          "$_config" >/dev/null 2>&1
+    else
+        # Parse outbound objects, not an arbitrary occurrence in a long JSON
+        # line; keep the existing managed-policy contract in default mode.
+        "$_node_jq" -e 'any(.outbounds[]?;
+          .type == "vless" or .type == "hysteria2" or .type == "trojan"
+          or .type == "vmess" or .type == "shadowsocks" or .type == "wireguard"
+          or .type == "tuic" or .type == "anytls" or .type == "socks")' "$_config" >/dev/null 2>&1 &&
+            {
+                # Validated previous-generation caches remain usable offline.
+                magicnet_singbox_ai_selectors_canonical "$_config" ||
+                    magicnet_singbox_ai_selectors_canonical "$_config" \
+                        "https://www.gstatic.com/generate_204" "3m"
+            }
+    fi
     _rc=$?
-    unset _config _node_jq
+    unset _config _node_jq _node_source
     return "$_rc"
 }
 

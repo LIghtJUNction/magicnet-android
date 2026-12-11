@@ -1,5 +1,3 @@
-/tmp/magicnet-index-t6meoz4b/format.rs:
-
 use super::*;
 use std::os::unix::fs::symlink;
 

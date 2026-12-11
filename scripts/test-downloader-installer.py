@@ -46,6 +46,7 @@ def verify(archive: Path, *, arch: str = "arm64", core: Path | None = None) -> N
                 "licenses/curl/zlib-README.txt", "licenses/curl/Mozilla-CA-NOTICE.txt"} == {
                     entry["path"] for entry in curl["files"]}, "Curl component lacks executable/provenance/licenses"
         assert "bin-magicnet-mcp-server" not in component_ids, "Retired MCP binary component returned"
+        assert "bin-ecapture" not in component_ids, "Retired eCapture binary component returned"
         for component in manifest["components"]:
             assert component["files"], "Empty component"
             assert component["asset"] not in names, "Nested component archive wastes download bytes"
@@ -53,6 +54,7 @@ def verify(archive: Path, *, arch: str = "arm64", core: Path | None = None) -> N
                 assert entry["path"] not in names, f"Duplicated component payload: {entry['path']}"
         assert "download.json" not in names and "bin/module-downloader" not in names
         assert "bin/magicnet-mcp-server" not in names, "Retired standalone MCP binary returned"
+        assert {"bin/ecapture", "ecapture.version"}.isdisjoint(names), "Retired eCapture payload returned"
         for name in ("service.sh", "cli", ".config/sing-box/config.json"):
             assert name in names, f"Missing MagicNet runtime scaffold: {name}"
         cli = z.getinfo("cli")

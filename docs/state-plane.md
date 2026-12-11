@@ -149,6 +149,14 @@ configuration into a successful zero-source observation. The independent
 `phase`, `result`, `owner` and `generation` fields retain their observed transaction
 history, so a historical success does not override an unknown current source.
 
+Subscription configuration ownership is projected into the existing
+`subscription.state` as `configured_config_source` and `applied_config_source`
+(`magicnet|provider|unknown`). The saved choice lives in
+`.config/magicnet/config-source`; the private committed-generation marker is a
+recovery input. A missing legacy value means MagicNet. Pending transactions make
+the applied source unknown; malformed reads also make the state unknown. Applied
+source describes a committed base, not proof that the core is running.
+
 ### Cache, checkpoint, and raw evidence
 
 These are not state-machine contracts and must not gain public semantics merely because they live below `.state`:

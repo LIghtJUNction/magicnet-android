@@ -129,14 +129,5 @@ class AndroidElfTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)['linkage'], 'static-pie')
 
 
-@unittest.skipUnless(os.environ.get('MAGICNET_TEST_ECAPTURE_ELF'),
-                     'set MAGICNET_TEST_ECAPTURE_ELF to inspect the verified upstream binary')
-class UpstreamEcaptureTests(unittest.TestCase):
-    def test_verified_upstream_static_pie(self):
-        identity = ELF.elf_identity(Path(os.environ['MAGICNET_TEST_ECAPTURE_ELF']))
-        self.assertEqual(identity, {'machine': 'AArch64', 'linkage': 'static-pie',
-                                    'interpreter': None})
-
-
 if __name__ == '__main__':
     unittest.main()

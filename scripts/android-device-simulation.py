@@ -48,7 +48,7 @@ PROVENANCE = '.ci-fixture.json'
 PAYLOADS = ('bin/magicnet-cli', 'bin/sing-box', 'bin/jq', 'bin/yq', 'bin/curl')
 CURL_PROVENANCE = 'licenses/curl/build-provenance.json'
 # Optional components must be replaced when present, never silently omitted.
-OPTIONAL_PAYLOADS = ('bin/ecapture', 'bin/proxylink')
+OPTIONAL_PAYLOADS = ('bin/proxylink',)
 PHASES = (
     'environment', 'kernelsu-bootstrap', 'install-before-first-boot',
     'cold-boot', 'app-uid-tun-controls', 'tun-route-recovery', 'invalid-config-rollback',
@@ -1190,7 +1190,7 @@ class Report:
                 'scope': 'Android-15-KernelSU-v3.2.0-pinned-kernel-x86_64-standalone-TUN-fixture',
                 'not_tested': ['stock-kernel KernelSU LKM injection', 'ARM64 execution', 'OEM kernels',
                                'Play/GMS login/download', 'public proxy quality', 'eBPF dataplane',
-                               'IPv6 packet forwarding', 'eCapture execution',
+                               'IPv6 packet forwarding',
                                'proxylink subscription parsing'],
                 'provenance': self.provenance, 'cases': rows}
         (self.out / 'simulation.json').write_text(json.dumps(data, indent=2) + '\n')

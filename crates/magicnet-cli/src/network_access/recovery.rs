@@ -1,5 +1,3 @@
-/tmp/magicnet-index-t6meoz4b/format.rs:
-
 //! Per-identity recovery with durable rollback evidence. Automatic retries require
 //! the separate Google-only guard; an explicit rollback always takes precedence.
 use std::fs::{self, DirBuilder, File, OpenOptions};

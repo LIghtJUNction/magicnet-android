@@ -676,3 +676,32 @@ EOF
     [ "$_detach_required" -ge "$_detach_lines" ] &&
         [ "$_detach_moved" -eq "$_detach_required" ]
 )
+
+# Intent is independent of the committed generation. During activation the
+# updater supplies its candidate source; a failed update never changes the
+# active policy owner merely because a user selected a different source.
+magicnet_singbox_config_source() (
+    case "${1:-active}" in
+    configured) _source_file="${MODDIR}/.config/magicnet/config-source" ;;
+    active)
+        if [ -n "${MAGICNET_SUB_CONFIG_SOURCE:-}" ]; then
+            case "$MAGICNET_SUB_CONFIG_SOURCE" in
+            magicnet | provider) printf '%s\n' "$MAGICNET_SUB_CONFIG_SOURCE"; return 0 ;;
+            *) return 1 ;;
+            esac
+        fi
+        _source_file="${MODDIR}/.state/sing-box/subscription-work/config-source"
+        ;;
+    *) return 1 ;;
+    esac
+    [ ! -L "$_source_file" ] || return 1
+    if [ ! -e "$_source_file" ]; then
+        printf '%s\n' magicnet
+        return 0
+    fi
+    [ -f "$_source_file" ] && [ -r "$_source_file" ] || return 1
+    _source_bytes=$(stat -c '%s' "$_source_file" 2>/dev/null) || return 1
+    case "$_source_bytes" in 8 | 9) ;; *) return 1 ;; esac
+    awk 'NR == 1 && ($0 == "magicnet" || $0 == "provider") { value=$0; next }
+         { invalid=1 } END { if (NR == 1 && !invalid) print value; else exit 1 }' "$_source_file"
+)

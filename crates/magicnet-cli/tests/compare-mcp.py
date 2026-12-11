@@ -33,7 +33,6 @@ TOOLS = {
     "transparent_set": {"mode": "tun"},
     "subscription_update": {},
     "backup_restore_base64": {"content_base64": "e30="},
-    "ecapture_help": {},
     "app_packages": {"query": "two words"},
     "app_mode": {"mode": "whitelist"},
     "api": {},

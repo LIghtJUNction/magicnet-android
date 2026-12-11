@@ -12,6 +12,10 @@ const routes = readFileSync(
   new URL("../src/MagicNet/lib/magicnet/routes.sh", import.meta.url),
   "utf8",
 );
+const primitives = readFileSync(
+  new URL("../src/MagicNet/lib/magicnet/primitives.sh", import.meta.url),
+  "utf8",
+);
 const core = readFileSync(
   new URL("../src/MagicNet/lib/magicnet/core.sh", import.meta.url),
   "utf8",
@@ -105,7 +109,7 @@ for (const hotspotStatus of [0, 1, 2]) {
       "magicnet_singbox_running_has_nodes",
     ].map((name) => `${name}() { :; }`).join("\n");
     const result = spawnSync("sh", ["-s"], {
-      input: `${core}\n${noops}\n
+      input: `${primitives}\n${core}\n${noops}\n
         magicnet_module_disabled() { return 1; }
         is_singbox_running() { return 1; }
         magicnet_singbox_runtime_memory_limit() { echo 256MiB; }

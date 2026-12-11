@@ -176,6 +176,9 @@ class PackageTests(unittest.TestCase):
         retired["bin/magicnet-mcp-server"] = b"retired"
         with self.assertRaisesRegex(ValueError, "Retired standalone MCP component"):
             self.build(entries=retired)
+        for path in ("bin/ecapture", "ecapture.version"):
+            with self.subTest(retired=path), self.assertRaisesRegex(ValueError, "Retired eCapture"):
+                self.build(entries=self.entries | {path: b"retired"})
         with self.assertRaisesRegex(ValueError, "Unexpected curl"):
             self.build(entries=self.entries | {"licenses/curl/unexpected.txt": b"unreviewed payload"})
 

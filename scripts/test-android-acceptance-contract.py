@@ -435,7 +435,7 @@ class PublicRuntimeContract(unittest.TestCase):
         self.tools = self.root / "tools"
         self.tools.mkdir()
         self.payloads = {}
-        for name in ("magicnet-cli", "sing-box", "jq", "yq", "ecapture", "proxylink"):
+        for name in ("magicnet-cli", "sing-box", "jq", "yq", "proxylink"):
             path = self.tools / name
             path.write_bytes(fixture_elf(62, name.encode() + b"-current"))
             path.chmod(0o755)

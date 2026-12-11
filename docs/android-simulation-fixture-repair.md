@@ -15,12 +15,10 @@ is recorded separately in `.ci-fixture.json`; the production ZIP is unchanged.
 Input ZipInfo objects are copied before writing so ZIP entry order cannot corrupt
 subsequent source reads or the alias comparison.
 
-The production module also ships `bin/ecapture` and `bin/proxylink`. The fixture
-requires matching x86_64 replacements for every bundled helper and records each
-replacement hash. It does not omit these installed components to make the test
-pass. Payload preparation uses the reviewed eCapture release digest and the
-production Proxylink source revision. Their actual capture/proxy operation is
-outside this standalone TUN lifecycle test.
+The production module also ships `bin/proxylink`. The fixture requires a matching
+x86_64 replacement and records its hash. It does not omit this installed component
+to make the test pass. Payload preparation uses the production Proxylink source
+revision. Its actual proxy operation is outside this standalone TUN lifecycle test.
 
 ## Upgrade contract
 

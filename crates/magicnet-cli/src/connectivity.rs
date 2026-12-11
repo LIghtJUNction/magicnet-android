@@ -1,5 +1,3 @@
-/tmp/magicnet-index-t6meoz4b/format.rs:
-
 //! Low-frequency end-to-end probes, with one persisted retry budget per boot.
 //! Status readers never perform an Internet probe or a recovery operation.
 

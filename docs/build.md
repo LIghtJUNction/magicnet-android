@@ -52,7 +52,7 @@ git -C sing-box checkout origin/testing
 git add sing-box
 ```
 
-外部发布资产由 `hooks/lib/release_locks.sh` 固定 tag、资产名和 SHA-256。升级 yq、jq、ecapture 或 zashboard 时，应审核目标资产并在同一锁文件中同步更新锁定值；构建不得把“最新版本”查询当作信任来源。
+外部发布资产由 `hooks/lib/release_locks.sh` 固定 tag、资产名和 SHA-256。升级 yq、jq 或 zashboard 时，应审核目标资产并在同一锁文件中同步更新锁定值；构建不得把“最新版本”查询当作信任来源。
 
 ## 本机私有配置
 

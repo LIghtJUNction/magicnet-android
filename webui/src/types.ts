@@ -130,6 +130,8 @@ export type SubscriptionSourceUsage = {
   updatedEpoch: number | null;
 };
 
+export type SubscriptionConfigSource = "magicnet" | "provider";
+
 export type SubscriptionState = {
   singBox: string;
   singBoxUrls: string[];
@@ -137,6 +139,8 @@ export type SubscriptionState = {
   userAgent: string;
   filters: string[];
   preserveGroups: boolean | null;
+  configSource: SubscriptionConfigSource | null;
+  appliedConfigSource: SubscriptionConfigSource | null;
   configuredCount: number;
   sourceMode: "url" | "local";
   updateRunning: boolean;

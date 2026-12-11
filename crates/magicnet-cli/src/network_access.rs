@@ -1,5 +1,3 @@
-/tmp/magicnet-index-t6meoz4b/format.rs:
-
 //! App network-policy observations are independent of sing-box dataplane health.
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};

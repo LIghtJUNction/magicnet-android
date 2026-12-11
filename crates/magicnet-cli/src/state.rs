@@ -401,6 +401,13 @@ fn subscription_record(app: &App) -> StateRecord {
             ),
             Err(_) => ("unknown", "unknown", "unknown".to_string()),
         };
+    let configured_config_source = crate::subscription_config::configured(app);
+    let applied_config_source = crate::subscription_config::applied(app);
+    let state = if configured_config_source.is_err() || applied_config_source.is_err() {
+        "unknown"
+    } else {
+        state
+    };
     StateRecord::new(Domain::Subscription)
         .field("state", state)
         .field("phase", phase)
@@ -408,6 +415,14 @@ fn subscription_record(app: &App) -> StateRecord {
         .field("owner", owner)
         .field("source", source)
         .field("configured_count", configured_count)
+        .field(
+            "configured_config_source",
+            configured_config_source.unwrap_or("unknown"),
+        )
+        .field(
+            "applied_config_source",
+            applied_config_source.ok().flatten().unwrap_or("unknown"),
+        )
         .field("generation", map_value(&values, "generation_id", "none"))
         .bool("update_lock", lock_present)
         .bool("transaction_pending", transaction_pending)

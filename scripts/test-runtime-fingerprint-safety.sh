@@ -11,6 +11,9 @@ RULE_CHECKSUM_CALLS=''
 export REAL_JQ FAIL_STAGE
 mkdir -p "$MODDIR/bin" "$MODDIR/.config/sing-box/rules"
 . "$ROOT/src/MagicNet/lib/magicnet/runtime_config.sh"
+# Use the real default source reader in the runtime-order regression below.
+# shellcheck disable=SC1091
+. "$ROOT/src/MagicNet/lib/magicnet/primitives.sh"
 
 cat >"$MODDIR/bin/jq" <<'SH'
 #!/bin/sh

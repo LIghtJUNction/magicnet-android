@@ -47,7 +47,7 @@ ABI failures and repeated early-init reboots from bounded emulator-log evidence;
 unrecognized boot failures retain the existing deadline.
 
 All bundled ABI-specific executables are replaced in a **separate test ZIP**, before
-installation: CLI, sing-box, jq and yq, plus eCapture/Proxylink when present.
+installation: CLI, sing-box, jq and yq, plus Proxylink when present.
 The extra payloads use verified release/source pins; missing replacements fail
 preparation instead of silently removing installed tools. Other unexpected foreign-architecture ELF
 files fail preparation instead of surviving until boot. Installer/lifecycle scripts

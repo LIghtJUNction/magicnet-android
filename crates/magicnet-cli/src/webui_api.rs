@@ -277,11 +277,53 @@ fn restore_hotspot_policy_locked(
     }
 }
 
+fn clear_provider_hotspot_policy(app: &App) -> Result<(), String> {
+    // An explicit disable retires only our saved intent. Do not select a
+    // provider-owned group named "hotspot" or rebuild its business rules.
+    selector_store::set_checked(app, "hotspot", None)?;
+    let mut failures = Vec::new();
+    for (step, function) in [
+        ("watchdog-stop", "magicnet_hotspot_watchdog_stop"),
+        ("offload-restore", "magicnet_hotspot_offload_restore"),
+        ("route-cleanup", "magicnet_hotspot_route_cleanup"),
+    ] {
+        if run_magicnet_function(app, function).is_err() {
+            failures.push(step);
+        }
+    }
+    // Keep the disabled intent on partial failure; retry must never re-enable
+    // the old proxy choice while owned Android resources are being removed.
+    if !failures.is_empty() {
+        return Err(format!(
+            "provider hotspot cleanup incomplete: {}",
+            failures.join(", ")
+        ));
+    }
+    println!("[info] previous MagicNet hotspot policy cleared");
+    Ok(())
+}
+
 fn set_hotspot_policy(app: &App, member: &str) -> Result<(), String> {
     if !matches!(member, "direct" | "proxy") {
         return Err("hotspot selector only supports direct or proxy".to_string());
     }
     let guard = crate::service::config_apply_lock(app)?;
+    match crate::subscription_config::applied(app)? {
+        Some("magicnet") => {}
+        Some("provider") if member == "direct" => return clear_provider_hotspot_policy(app),
+        Some("provider") => {
+            return Err(
+                "MagicNet hotspot policy is unavailable with provider configuration. Use configuration overrides or switch back to MagicNet configuration."
+                    .into(),
+            );
+        }
+        _ => {
+            return Err(
+                "Configuration source is busy or unknown; retry after subscription recovery."
+                    .into(),
+            )
+        }
+    }
     let previous_saved = selector_store::selected_checked(app, "hotspot")?;
     if previous_saved
         .as_deref()
@@ -1346,3 +1388,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/internal/provider_hotspot_disable.rs"]
+mod provider_hotspot_disable_tests;

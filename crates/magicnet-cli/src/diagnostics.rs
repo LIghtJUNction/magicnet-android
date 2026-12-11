@@ -38,7 +38,6 @@ fn health_items(app: &App) -> Vec<(&'static str, bool, String)> {
         .unwrap_or("invalid");
     let (dataplane_ok, dataplane_detail) = dataplane_check(app, &mode);
     let (network_ok, network_detail) = network_policy_check(app);
-    let ecapture = app.moddir.join("bin/ecapture");
     let (dns_config_ok, dns_config_detail) = dns_leak_check(app, &singbox, mode_label);
     let (dns_capture_ok, dns_capture_detail) = dns_capture_runtime_check(app, &mode);
     let dns_ok = dns_config_ok && dns_capture_ok;
@@ -63,11 +62,6 @@ fn health_items(app: &App) -> Vec<(&'static str, bool, String)> {
         ("Google.com", online, connectivity_detail),
         ("Dataplane", dataplane_ok, dataplane_detail),
         ("UDP/IPv6", network_ok, network_detail),
-        (
-            "eCapture",
-            ecapture.is_file(),
-            format!("binary={}", ecapture.display()),
-        ),
         ("DNS Leak", dns_ok, dns_detail),
         ("Routing Policy", routing_ok, routing_detail),
         ("Tailscale", tailscale_ok, tailscale_detail),

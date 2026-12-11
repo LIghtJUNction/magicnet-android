@@ -55,7 +55,6 @@ require_entry cli
 require_entry bin/magicnet-cli
 require_entry bin/sing-box
 require_entry singbox.version
-require_entry bin/ecapture
 require_entry bin/jq
 require_entry bin/curl
 require_entry licenses/curl/build-provenance.json
@@ -86,11 +85,11 @@ require_android_arm64_elf() {
     fi
 }
 
-for entry in cli bin/magicnet-cli bin/sing-box bin/ecapture bin/jq bin/curl; do
+for entry in cli bin/magicnet-cli bin/sing-box bin/jq bin/curl; do
     require_executable_entry "$entry"
 done
 
-for entry in cli bin/magicnet-cli bin/sing-box bin/ecapture bin/jq bin/curl; do
+for entry in cli bin/magicnet-cli bin/sing-box bin/jq bin/curl; do
     require_android_arm64_elf "$entry"
 done
 
@@ -146,6 +145,10 @@ fi
 
 if grep -Fx 'bin/magicnet-ebpf' "$entries_file" >/dev/null; then
     fail "zip contains the removed eBPF runtime binary"
+fi
+
+if grep -Eq '^bin/ecapture$|^ecapture\.version$' "$entries_file"; then
+    fail "zip contains the retired eCapture component"
 fi
 
 if grep -Fx 'bin/magicnet-mcp-server' "$entries_file" >/dev/null; then

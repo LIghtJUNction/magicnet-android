@@ -278,6 +278,7 @@ fn capabilities_value() -> Value {
                 "manual_connectivity_check",
                 "bounded_tun_auto_route_recovery",
                 "automatic_google_network_recovery",
+                "subscription_config_source",
                 "additive_routing_overlay"
             ],
             "private_commands": ["sub.inspect", "wifi.inspect", "override.inspect", "network-access.inspect", "app.inspect"],
@@ -291,6 +292,8 @@ fn capabilities_value() -> Value {
             "module_update_install": "detached-worker-staged-reboot-required",
             "network_access_confirmation": "candidate-and-confirm-flag",
             "network_access_automatic_confirmation": "on-or-off-and-confirm-flag",
+            "subscription_config_sources": ["magicnet", "provider"],
+            "subscription_provider_format": "sing-box",
             "override_patch_format": "json-merge-patch",
             "routing_overlay_key": crate::routing_overlay::KEY,
             "routing_overlay_schema": 1,
@@ -477,6 +480,10 @@ fn sub_status_data(app: &App, source: &crate::subscriptions::SourceConfiguration
     );
     json!({
         "source": {"mode": source.mode(), "configured_count": source.configured_count()},
+        "configuration": {
+            "config_source": crate::subscription_config::configured(app).ok(),
+            "applied_config_source": crate::subscription_config::applied(app).ok().flatten(),
+        },
         "update": {
             "lock_present": app.moddir.join(SUBSCRIPTION_UPDATE_LOCK).is_dir(),
             "transaction_pending": app.moddir.join(SUBSCRIPTION_TRANSACTION).is_dir(),
@@ -933,7 +940,9 @@ mod tests {
             .iter()
             .any(|command| command == "connectivity.status"));
         assert!(commands.iter().any(|command| command == "support.export"));
-        assert!(commands.iter().any(|command| command == "network-access.automatic"));
+        assert!(commands
+            .iter()
+            .any(|command| command == "network-access.automatic"));
         assert!(!commands
             .iter()
             .any(|command| command == "connectivity.tick"));
@@ -960,17 +969,25 @@ mod tests {
         assert_eq!(result["command"], "network-access.automatic");
         assert_eq!(result["data"]["enabled"], true);
         assert_eq!(result["data"]["phase"], "waiting");
-        assert_eq!(result["data"]["schedule_seconds"], serde_json::json!([60, 300, 900, 3600, 21600]));
+        assert_eq!(
+            result["data"]["schedule_seconds"],
+            serde_json::json!([60, 300, 900, 3600, 21600])
+        );
         for request in [
             vec!["network-access", "automatic", "on"],
             vec!["network-access", "automatic", "off"],
             vec!["network-access", "automatic", "unknown", "--confirm"],
             vec!["network-access", "automatic", "on", "--confirm", "extra"],
         ] {
-            assert_eq!(machine_value(&app, &request).unwrap_err().code, "invalid_request");
+            assert_eq!(
+                machine_value(&app, &request).unwrap_err().code,
+                "invalid_request"
+            );
         }
         assert!(!root.join(".state").exists());
-        assert!(!root.join(".config/magicnet/network-access-auto.conf").exists());
+        assert!(!root
+            .join(".config/magicnet/network-access-auto.conf")
+            .exists());
         fs::remove_dir_all(root).unwrap();
     }
 

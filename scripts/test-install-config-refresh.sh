@@ -167,4 +167,57 @@ _, b = s.split('if [ "$MAGICNET_BACKUP_READY" = 1 ]; then', 1)
 assert 'confirm_update_file' not in s
 assert b.index('magicnet_refresh_install_config ||') < b.index('magicnet_cleanup_install_backup ||')
 PY
+# A committed provider generation survives an upgrade even when the user has
+# selected MagicNet but has not applied that choice yet. Keep the clean new
+# template separately so a later source switch never starts from provider DNS.
+mkdir -p "$MODPATH/.config/magicnet" "$MODPATH/.state/override-materialization"
+printf 'magicnet\n' >"$MODPATH/.config/magicnet/config-source"
+printf 'provider\n' >"$MODPATH/.state/sing-box/subscription-work/config-source"
+printf 'provider-generation\n' >"$MODPATH/.state/sing-box/subscription-work/full-base-generation"
+cat >"$PREVIOUS" <<'JSON'
+{"dns":{"final":"provider-dns","servers":[{"type":"https","tag":"provider-dns","server":"192.0.2.53"}]},"route":{"final":"provider-group","rules":[{"domain_suffix":["provider.example"],"outbound":"provider-group"}]},"inbounds":[{"type":"tun","tag":"tun-in"}],"outbounds":[{"type":"trojan","tag":"provider-node","server":"node.example","server_port":443,"password":"fixture-secret"},{"type":"selector","tag":"provider-group","outbounds":["provider-node"],"interrupt_exist_connections":false}]}
+JSON
+printf '{"schema":1,"revision":3,"base_generation":"provider-generation","effective":{"fixture":true}}\n' \
+    >"$MODPATH/.state/override-materialization/checkpoint.json"
+cp "$MODPATH/.state/override-materialization/checkpoint.json" "$TMP/provider-checkpoint"
+run_refresh
+cmp "$PREVIOUS" "$CONFIG"
+cmp "$PREVIOUS" "$CONFIG.pre-upgrade"
+cmp "$TMP/provider-checkpoint" "$MODPATH/.state/override-materialization/checkpoint.json"
+[[ "$(cat "$MODPATH/.state/sing-box/subscription-work/config-source")" == provider ]]
+[[ "$(cat "$MODPATH/.state/sing-box/subscription-work/full-base-generation")" == provider-generation ]]
+[[ "$(cat "$MODPATH/.config/magicnet/config-source")" == magicnet ]]
+TEMPLATE="$MODPATH/lib/magicnet/default-sing-box.json"
+unzip -p "$ZIPFILE" .config/sing-box/config.json >"$TMP/packaged-template"
+cmp "$TEMPLATE" "$TMP/packaged-template"
+[[ "$(stat -c %a "$TEMPLATE")" == 644 ]]
+cp "$CONFIG" "$TMP/provider-active"
+cp "$TEMPLATE" "$TMP/provider-template"
+export REJECT_CONFIG=1
+expect_failure
+unset REJECT_CONFIG
+cmp "$CONFIG" "$TMP/provider-active"
+cmp "$TEMPLATE" "$TMP/provider-template"
+cmp "$TMP/provider-checkpoint" "$MODPATH/.state/override-materialization/checkpoint.json"
+[[ "$(cat "$MODPATH/.state/sing-box/subscription-work/config-source")" == provider ]]
+# An unknown committed owner cannot silently become default during upgrade.
+printf 'unknown\n' >"$MODPATH/.state/sing-box/subscription-work/config-source"
+expect_failure
+cmp "$CONFIG" "$TMP/provider-active"
+cmp "$TEMPLATE" "$TMP/provider-template"
+# Default mode reconstructs policy from this ZIP even if the old file carries
+# provider-shaped groups/DNS. It imports nodes only, leaving intent untouched.
+printf 'provider\n' >"$MODPATH/.config/magicnet/config-source"
+printf 'magicnet\n' >"$MODPATH/.state/sing-box/subscription-work/config-source"
+rm -f "$CACHE"
+run_refresh
+jq -e '.dns.tag == "new" and .route.final == "proxy"
+  and all(.outbounds[]; .tag != "provider-group")
+  and any(.outbounds[]; .tag == "provider-node")
+  and any(.outbounds[]; .tag == "proxy" and .default == "new-policy")' "$CONFIG" >/dev/null
+cmp "$TEMPLATE" "$TMP/packaged-template"
+[[ "$(cat "$MODPATH/.config/magicnet/config-source")" == provider ]]
+[[ "$(cat "$MODPATH/.state/sing-box/subscription-work/config-source")" == magicnet ]]
+[[ "$(cat "$MODPATH/.state/sing-box/subscription-work/full-base-generation")" == install-* ]]
+no_temporary_files
 printf '%s\n' 'install config refresh: all migration contract checks passed'

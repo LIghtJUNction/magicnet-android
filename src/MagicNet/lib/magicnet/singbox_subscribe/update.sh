@@ -304,6 +304,7 @@ magicnet_singbox_transaction_metadata() (
     export LC_ALL
     for _txm_name in generation-id phase input-mode \
         had-config had-work had-url had-local was-running \
+        had-override-checkpoint no-override-checkpoint \
         owns-generation owns-config-candidate; do
         _txm_file="$_txm_dir/$_txm_name"
         [ -e "$_txm_file" ] || [ -L "$_txm_file" ] || continue
@@ -339,6 +340,7 @@ magicnet_singbox_transaction_metadata() (
 )
 
 magicnet_singbox_transaction_reconcile() {
+    unset MAGICNET_SUB_CONFIG_SOURCE MAGICNET_OVERRIDE_BASE_GENERATION
     _tx_dir=$(magicnet_singbox_transaction_dir)
     [ -e "$_tx_dir" ] || [ -L "$_tx_dir" ] || {
         unset _tx_dir
@@ -363,6 +365,13 @@ magicnet_singbox_transaction_reconcile() {
     if { [ -f "$_tx_dir/had-work" ] && [ ! -d "$_tx_dir/old-work" ]; } ||
         { [ -f "$_tx_dir/had-url" ] && [ ! -f "$_tx_dir/old-url" ]; } ||
         { [ -f "$_tx_dir/had-local" ] && [ ! -f "$_tx_dir/old-local" ]; }; then
+        return 1
+    fi
+    if [ -f "$_tx_dir/had-override-checkpoint" ]; then
+        [ ! -e "$_tx_dir/no-override-checkpoint" ] &&
+            [ -f "$_tx_dir/old-override-checkpoint" ] && [ ! -L "$_tx_dir/old-override-checkpoint" ] || return 1
+        jq -e 'type == "object" and .schema == 1' "$_tx_dir/old-override-checkpoint" >/dev/null 2>&1 || return 1
+    elif [ -e "$_tx_dir/old-override-checkpoint" ] || [ -L "$_tx_dir/old-override-checkpoint" ]; then
         return 1
     fi
     # A surviving backup contradicts an absent marker; do not interpret a lost
@@ -454,6 +463,17 @@ magicnet_singbox_transaction_reconcile() {
     else
         rm -f "$_tx_active_local" 2>/dev/null || return 1
     fi
+
+    _tx_override="${MODDIR}/.state/override-materialization/checkpoint.json"
+    [ ! -L "${_tx_override%/*}" ] && [ ! -L "$_tx_override" ] || return 1
+    if [ -f "$_tx_dir/had-override-checkpoint" ]; then
+        mkdir -p "${_tx_override%/*}" || return 1
+        (umask 077; cp -f "$_tx_dir/old-override-checkpoint" "${_tx_override}.recover.$$") &&
+            mv -f "${_tx_override}.recover.$$" "$_tx_override" || return 1
+    elif [ -f "$_tx_dir/no-override-checkpoint" ]; then
+        rm -f "$_tx_override" || return 1
+    fi
+    unset _tx_override
 
     if [ -n "$_tx_generation" ]; then
         rm -rf "${MODDIR}/.state/sing-box/subscription-generations/${_tx_generation}" 2>/dev/null || true
@@ -612,6 +632,27 @@ magicnet_singbox_transaction_begin() {
             return 1
         }
     fi
+    _tx_override="${MODDIR}/.state/override-materialization/checkpoint.json"
+    if [ -L "${_tx_override%/*}" ] || [ -L "$_tx_override" ]; then
+        magicnet_singbox_transaction_begin_abort
+        return 1
+    fi
+    if [ -e "$_tx_override" ]; then
+        if ! [ -f "$_tx_override" ] ||
+            ! jq -e 'type == "object" and .schema == 1' "$_tx_override" >/dev/null 2>&1 ||
+            ! cp -f "$_tx_override" "$_tx_tmp/old-override-checkpoint" ||
+            ! chmod 600 "$_tx_tmp/old-override-checkpoint" ||
+            ! touch "$_tx_tmp/had-override-checkpoint"; then
+            magicnet_singbox_transaction_begin_abort
+            return 1
+        fi
+    else
+        : >"$_tx_tmp/no-override-checkpoint" || {
+            magicnet_singbox_transaction_begin_abort
+            return 1
+        }
+    fi
+    unset _tx_override
     [ -f "$_sub_input_source" ] || {
         magicnet_singbox_transaction_begin_abort
         return 1
@@ -911,6 +952,7 @@ magicnet_singbox_restore_pending_supervisors() {
 
 magicnet_singbox_update_interrupt() {
     _update_interrupt_code="$1"
+    unset MAGICNET_SUB_CONFIG_SOURCE MAGICNET_OVERRIDE_BASE_GENERATION
     trap - EXIT HUP INT TERM
     _update_interrupt_had_config_lock="${MAGICNET_CONFIG_LOCK_HELD:-0}"
     if [ "$_update_interrupt_had_config_lock" = 1 ]; then
@@ -957,6 +999,7 @@ magicnet_singbox_update_subscription() {
     magicnet_singbox_cleanup_stale_candidates "${MAGICNET_SUB_CANDIDATE_URL_FILE:-${MAGICNET_SUB_CANDIDATE_SOURCE_FILE:-}}"
     magicnet_with_config_lock magicnet_singbox_update_subscription_unlocked
     _update_rc=$?
+    unset MAGICNET_SUB_CONFIG_SOURCE MAGICNET_OVERRIDE_BASE_GENERATION
     if [ "$_update_rc" -ne 0 ]; then
         magicnet_with_config_lock magicnet_singbox_transaction_reconcile >/dev/null 2>&1 || true
         magicnet_singbox_update_cleanup_stage
@@ -1032,6 +1075,11 @@ magicnet_singbox_update_subscription_unlocked() {
     else
         MAGICNET_SUB_CONVERTER_RESULT=not_attempted
     fi
+    _sub_config_source=$(magicnet_singbox_config_source configured) || {
+        magicnet_singbox_update_status prepare failed configuration_source_invalid || true
+        return 1
+    }
+    _sub_previous_config_source=$(magicnet_singbox_config_source) || return 1
     _sub_active_config="${MODDIR}/.config/sing-box/config.json"
     _sub_candidate_config="${_sub_active_config}.candidate-${_sub_generation_id}"
     _sub_was_running=0
@@ -1077,6 +1125,30 @@ magicnet_singbox_update_subscription_unlocked() {
         return 1
     fi
 
+    _sub_full_base=0
+    if [ "$_sub_config_source" = provider ]; then
+        if [ "$(awk 'NF { count++ } END { print count + 0 }' "$_sources_file")" != 1 ]; then
+            error "Provider configuration requires exactly one complete sing-box subscription."
+            magicnet_singbox_update_status convert failed provider_configuration_invalid || true
+            magicnet_singbox_update_cleanup_stage
+            return 1
+        fi
+        IFS= read -r _provider_source <"$_sources_file" || return 1
+        info "Subscription update stage: prepare provider configuration"
+        magicnet_singbox_update_status convert running none || true
+        if ! (umask 077; timeout 20 "${MODDIR}/cli" __subscription-provider-prepare \
+            "$_provider_source" "$_sub_active_config" >"$_sub_candidate_config"); then
+            magicnet_singbox_update_status convert failed provider_configuration_invalid || true
+            magicnet_singbox_update_cleanup_stage
+            return 1
+        fi
+        jq -e '.outbounds' "$_sub_candidate_config" >"$_outbounds_file" || return 1
+        _imported=$(jq '[.outbounds[] | select(.server | type == "string")] | length' "$_sub_candidate_config") || return 1
+        _skipped=0
+        _sub_full_base=1
+        MAGICNET_SUB_NATIVE_PARSER=sing-box
+        MAGICNET_SUB_NATIVE_NODE_COUNT="$_imported"
+    else
     _node_total=0
     _native_parser=none
     _native_complete=1
@@ -1190,25 +1262,42 @@ magicnet_singbox_update_subscription_unlocked() {
         esac
     fi
 
+    fi
+
     info "Subscription update stage: validate"
     magicnet_singbox_update_status validate running none || true
-    if ! (
-        umask 077
-        cp -f "$_sub_active_config" "$_sub_candidate_config"
-    ); then
-        magicnet_singbox_update_status validate failed config_stage_failed || true
-        magicnet_singbox_update_cleanup_stage
-        return 1
-    fi
-    MAGICNET_SUB_CONFIG_FILE="$_sub_candidate_config"
-    export MAGICNET_SUB_CONFIG_FILE
-    if ! magicnet_singbox_update_config_with_nodes "$_outbounds_file"; then
+    if [ "$_sub_config_source" = magicnet ]; then
+        _sub_base_config="$_sub_active_config"
+        if [ "$_sub_previous_config_source" = provider ]; then
+            _sub_base_config="${MODDIR}/lib/magicnet/default-sing-box.json"
+            [ -f "$_sub_base_config" ] && [ ! -L "$_sub_base_config" ] || {
+                magicnet_singbox_update_status validate failed magicnet_template_missing || true
+                return 1
+            }
+            _sub_full_base=1
+        fi
+        if ! (umask 077; cp -f "$_sub_base_config" "$_sub_candidate_config"); then
+            magicnet_singbox_update_status validate failed config_stage_failed || true
+            magicnet_singbox_update_cleanup_stage
+            return 1
+        fi
+        MAGICNET_SUB_CONFIG_FILE="$_sub_candidate_config"
+        export MAGICNET_SUB_CONFIG_FILE
+        if ! magicnet_singbox_update_config_with_nodes "$_outbounds_file"; then
+            unset MAGICNET_SUB_CONFIG_FILE
+            magicnet_singbox_update_status validate failed config_validation_failed || true
+            magicnet_singbox_update_cleanup_stage
+            return 1
+        fi
         unset MAGICNET_SUB_CONFIG_FILE
+    elif ! sing-box check -c "$_sub_candidate_config" -D "${_sub_active_config%/*}" >/dev/null 2>&1; then
         magicnet_singbox_update_status validate failed config_validation_failed || true
-        magicnet_singbox_update_cleanup_stage
         return 1
     fi
-    unset MAGICNET_SUB_CONFIG_FILE
+    printf '%s\n' "$_sub_config_source" >"${_sub_stage_dir}/config-source" || return 1
+    if [ "$_sub_full_base" = 1 ]; then
+        printf '%s\n' "$_sub_generation_id" >"${_sub_stage_dir}/full-base-generation" || return 1
+    fi
 
     info "Subscription update stage: activate"
     magicnet_singbox_update_status activate running none || true
@@ -1240,7 +1329,12 @@ magicnet_singbox_update_subscription_unlocked() {
             return 1
         fi
     fi
-    export MAGICNET_SUB_PRESERVE_REFRESH MAGICNET_SUB_RESET_BOOTSTRAP_CACHE
+    MAGICNET_SUB_CONFIG_SOURCE="$_sub_config_source"
+    export MAGICNET_SUB_CONFIG_SOURCE MAGICNET_SUB_PRESERVE_REFRESH MAGICNET_SUB_RESET_BOOTSTRAP_CACHE
+    if [ "$_sub_full_base" = 1 ]; then
+        MAGICNET_OVERRIDE_BASE_GENERATION="$_sub_generation_id"
+        export MAGICNET_OVERRIDE_BASE_GENERATION
+    fi
     if ! magicnet_singbox_verify_subscription_ready; then
         unset MAGICNET_SUB_FSWATCH_WAS_ACTIVE MAGICNET_SUB_PRESERVE_REFRESH \
             MAGICNET_SUB_RESET_BOOTSTRAP_CACHE

@@ -1,5 +1,3 @@
-/tmp/magicnet-index-t6meoz4b/format.rs:
-
 //! An in-process, boot-relative schedule for the explicitly enabled policy repair.
 //! Public status only reads bounded local files; policy work happens in due ticks.
 use std::collections::BTreeMap;

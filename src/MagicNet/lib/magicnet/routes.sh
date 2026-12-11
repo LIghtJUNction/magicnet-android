@@ -1001,6 +1001,13 @@ magicnet_hotspot_offload_value() (
 # evidence. Before the next core snapshots its policy, recover the user's
 # existing selector intent; replaying the API selector alone is too late.
 magicnet_hotspot_offload_prepare() (
+    _hotspot_config_source=$(magicnet_singbox_config_source) || return 2
+    if [ "$_hotspot_config_source" = provider ]; then
+        # Clear the previous MagicNet runtime boundary without deleting the
+        # saved choice used when returning to the default configuration.
+        magicnet_hotspot_offload_restore
+        return $?
+    fi
     _selections="${MODDIR}/.config/magicnet/selector-selections.json"
     if [ ! -e "$_selections" ] && [ ! -L "$_selections" ]; then
         _selections="${MODDIR}/.state/sing-box/selector-selections.json"
@@ -1025,6 +1032,11 @@ magicnet_hotspot_offload_prepare() (
 )
 
 magicnet_hotspot_offload_enable() {
+    _hotspot_config_source=$(magicnet_singbox_config_source) || return 2
+    if [ "$_hotspot_config_source" = provider ]; then
+        magicnet_warn "Hotspot proxy policy is owned by the provider configuration; use configuration overrides."
+        return 1
+    fi
     _hotspot_state="$(magicnet_hotspot_offload_state_file)"
     _hotspot_state_created=0
     if [ ! -f "$_hotspot_state" ]; then
@@ -1254,6 +1266,10 @@ magicnet_singbox_apply_hotspot_policy() {
 
 # Predicate status: 0=current, 1=confirmed change, 2=indeterminate.
 magicnet_singbox_hotspot_policy_current() (
+    # Provider groups and business routes are not owned by the MagicNet
+    # hotspot template. Comparing against it would remain stale forever.
+    _hotspot_config_source=$(magicnet_singbox_config_source) || return 2
+    [ "$_hotspot_config_source" != provider ] || return 0
     _config="${MODDIR}/.config/sing-box/config.json"
     [ -f "$_config" ] || return 0
     _tmp="$(magicnet_config_staging_file "$_config" hotspot-policy.check)" || return 2

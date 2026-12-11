@@ -35,11 +35,6 @@ pub(crate) const TOOLS_JSON: &str = r#"{"tools":[
 {"name":"magicnet_speedtest","description":"Run direct and proxy throughput tests. Downloads at most 10 MiB total; use intentionally to avoid unexpected data consumption.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
 {"name":"magicnet_topology","description":"Show Android network interfaces, routes, forwarding and MagicNet topology","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
 {"name":"magicnet_sysroute_snapshot","description":"Show Android route and rule snapshot.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
-{"name":"magicnet_ecapture_status","description":"Show bundled eCapture binary status and kernel prerequisites.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
-{"name":"magicnet_ecapture_help","description":"Show eCapture help for tls, gotls, nspr, or pcap.","inputSchema":{"type":"object","properties":{"command":{"type":"string","enum":["tls","gotls","nspr","pcap"]}},"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
-{"name":"magicnet_ecapture_tls","description":"Run a bounded eCapture TLS plaintext/event capture. Output is written under MagicNet .log.","inputSchema":{"type":"object","properties":{"duration_seconds":{"type":"integer","minimum":1,"maximum":60},"pid":{"type":"string"},"uid":{"type":"string"}},"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
-{"name":"magicnet_ecapture_gotls","description":"Run a bounded eCapture Go TLS plaintext/event capture. Output is written under MagicNet .log.","inputSchema":{"type":"object","properties":{"duration_seconds":{"type":"integer","minimum":1,"maximum":60},"pid":{"type":"string"},"uid":{"type":"string"}},"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
-{"name":"magicnet_ecapture_pcap","description":"Run a bounded eCapture pcap capture on an interface. The pcapng file is written under MagicNet .log.","inputSchema":{"type":"object","properties":{"duration_seconds":{"type":"integer","minimum":1,"maximum":60},"ifname":{"type":"string"},"filter":{"type":"string"}},"required":["ifname"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
 {"name":"magicnet_support_bundle","description":"Generate MagicNet support bundle context.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
 {"name":"magicnet_app_list","description":"List MagicNet per-app policy state.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
 {"name":"magicnet_app_packages","description":"Search installed Android packages.","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
@@ -350,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn generic_write_tools_are_not_registered() {
+    fn removed_tools_are_not_registered() {
         let document: Value = serde_json::from_str(TOOLS_JSON).expect("TOOLS_JSON must be valid");
         let names = document
             .get("tools")
@@ -367,6 +362,11 @@ mod tests {
             "magicnet_dir_make",
             "magicnet_webui_build",
             "magicnet_download_to_downloads",
+            "magicnet_ecapture_status",
+            "magicnet_ecapture_help",
+            "magicnet_ecapture_tls",
+            "magicnet_ecapture_gotls",
+            "magicnet_ecapture_pcap",
         ] {
             assert!(
                 !names.contains(&removed),

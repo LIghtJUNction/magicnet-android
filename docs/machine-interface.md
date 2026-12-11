@@ -546,3 +546,26 @@ snapshot. A nonzero task exit remains a failure even if the process is stopped,
 because network cleanup may have failed. Newer service-status requests supersede
 older responses, including requests sharing the same foreground owner. These are
 client consumption rules; no machine fields or commands change.
+
+## Subscription configuration source
+
+The `subscription_config_source` capability advertises `magicnet` and `provider`.
+Human CLI `sub config-source get` is read-only; `sub config-source set
+magicnet|provider` saves intent under the existing subscription source lock.
+Run `sub update-all` to activate that choice. Adding `--json` does not turn these
+human commands into machine writes. The WebUI saves, verifies the private readback,
+and then updates configured subscriptions using its existing task mechanism.
+
+`sub.status.configuration` exposes only `config_source` and
+`applied_config_source`, each `magicnet|provider|null`. The private `sub.inspect`
+uses these same fields beside URLs, filters and other private editor data.
+`config_source` is the saved choice; `applied_config_source` describes the last
+committed configuration base, not a running-core attestation. It is null during
+a pending subscription transaction or if observation fails. A missing legacy
+choice/marker means MagicNet. Malformed markers never fall back to success.
+Older modules omit these fields; the client disables the switch rather than
+invent a selection. See [configuration sources](configuration-sources.md).
+
+The canonical subscription record adds `configured_config_source` and
+`applied_config_source` with `magicnet|provider|unknown` tokens. Private generation
+markers and override checkpoints remain recovery inputs, not new public state.

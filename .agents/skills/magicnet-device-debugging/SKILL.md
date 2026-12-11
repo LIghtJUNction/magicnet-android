@@ -1,6 +1,6 @@
 ---
 name: magicnet-device-debugging
-description: Debug and verify MagicNet on a real Android root device. Use when working on MagicNet MCP usage, adb/root validation, TUN/eBPF transparent status, DNS leak diagnosis, sing-box behavior, certificate-less packet capture, eCapture/tcpdump checks, support bundles, device logs, or module runtime issues under /data/adb/modules/MagicNet.
+description: Debug and verify MagicNet on a real Android root device. Use when working on MagicNet MCP usage, adb/root validation, TUN/eBPF transparent status, DNS leak diagnosis, sing-box behavior, tcpdump metadata checks, support bundles, device logs, or module runtime issues under /data/adb/modules/MagicNet.
 ---
 
 # MagicNet Device Debugging
@@ -23,7 +23,7 @@ Determine the environment before collecting evidence: `uname -a`, `getprop ro.bu
 - Use `/sdcard/Download/MagicNet/` for device-side temporary transfer files. Do not use `/data/local/tmp`.
 - Use `su -M -c` on KernelSU devices unless the current device proves another root invocation is required.
 - Keep packet capture diagnostic-only. Do not restore the removed proxy MITM/TProxy capture path, `cli capture`, capture config files, or `lib/magicnet/capture_*`.
-- Do not reintroduce Android CA injection. `system/etc/security/cacerts`, `cli cert`, and generated MagicNet local CA support were removed; use tcpdump or eCapture for no-certificate diagnostics.
+- Do not reintroduce Android CA injection. `system/etc/security/cacerts`, `cli cert`, and generated MagicNet local CA support were removed. Use installed tcpdump only when packet metadata is needed.
 - Do not add module-level `post-fs-data.sh` or placeholder `uninstall.sh` just for compatibility. MagicNet uses `service.sh` and `boot-completed.sh`; uninstall hooks belong in kamfw only when real cleanup exists.
 - Current MagicNet mainline explicitly supports sing-box `tun|ebpf`, with `tun` as the default. Do not add `auto` or restore TProxy, Redirect, or netd `ALLOW_MULTI`; use `cli transparent status` and `cli health`, not `cli ebpf status`.
 
@@ -38,7 +38,6 @@ adb shell 'su -M -c "id"'
 adb shell 'su -M -c "/data/adb/modules/MagicNet/cli service status"'
 adb shell 'su -M -c "/data/adb/modules/MagicNet/cli health"'
 adb shell 'su -M -c "/data/adb/modules/MagicNet/cli transparent status"'
-adb shell 'su -M -c "/data/adb/modules/MagicNet/cli ecapture status || true"'
 ```
 
 For network work, capture routes and listeners before changing anything:
@@ -137,28 +136,6 @@ If the interface is unclear, list candidates:
 adb shell 'su -M -c "ip -o link show | cut -d: -f2 | tr -d \" \""'
 ```
 
-### eCapture Packet Or TLS Diagnostics
-
-Use the bundled eCapture wrapper when `cli ecapture status` says the binary is installed and executable. Treat a successful process exit as "probe started"; verify capture success by checking the output file is non-empty.
-
-```sh
-adb shell 'su -M -c "/data/adb/modules/MagicNet/cli ecapture status"'
-adb shell 'su -M -c "/data/adb/modules/MagicNet/cli ecapture pcap 15 wlan0 tcp port 443"'
-adb shell 'su -M -c "/data/adb/modules/MagicNet/cli ecapture tls 15 all all"'
-```
-
-Expected outputs are under `/data/adb/modules/MagicNet/.log/`, such as `ecapture.pcapng`, `ecapture-pcap.log`, `ecapture-tls.log`, and `ecapture-tls-events.log`. Confirm file content:
-
-```sh
-adb shell 'su -M -c "ls -lh /data/adb/modules/MagicNet/.log/ecapture.pcapng; wc -c /data/adb/modules/MagicNet/.log/ecapture.pcapng"'
-```
-
-Boundaries:
-
-- `cli ecapture pcap` can write packet captures, not decrypted application payloads. If the file is 0 bytes, report pcap output as not validated even if probes started.
-- `cli ecapture tls` can expose TLS plaintext events without installing a CA, but only when the kernel, eBPF probes, architecture, and target TLS library are compatible.
-- Browser/app HTTPS plaintext is not guaranteed. If TLS mode is silent, fall back to packet metadata and routing/DNS evidence.
-
 ## Legacy Cleanup Checks
 
 When auditing stale MagicNet files, treat these paths as removed mainline features:
@@ -184,21 +161,11 @@ adb shell 'su -M -c "test -f /data/adb/modules/MagicNet/uninstall.sh && sed -n '
 
 An uninstall script is only meaningful if it contains real rollback commands or calls `kamfw run uninstall -- "$@"`.
 
-To pull a capture for local inspection, copy through the approved transfer directory and clean it after use:
-
-```sh
-adb shell 'mkdir -p /sdcard/Download/MagicNet'
-adb shell 'su -M -c "cp /data/adb/modules/MagicNet/.log/ecapture.pcapng /sdcard/Download/MagicNet/ecapture.pcapng"'
-adb pull /sdcard/Download/MagicNet/ecapture.pcapng .
-adb shell 'rm -f /sdcard/Download/MagicNet/ecapture.pcapng'
-```
-
 ## Reporting
 
 Report only concise evidence:
 
 - Device model, Android version, and root availability.
 - MagicNet service, health, configured/effective transparent dataplane, MCP, and capture status.
-- Whether tcpdump or eCapture captured packets.
-- Whether HTTPS plaintext was expected, observed, or unavailable.
+- Whether tcpdump captured the requested packet metadata; it does not decrypt HTTPS.
 - Any DNS leak evidence by interface and port, without exposing private domains beyond what the user asked to test.

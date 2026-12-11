@@ -13,7 +13,6 @@ import { useMagicNet } from "@/composables/useMagicNet";
 import { copyText, execFailed, readClipboardText, redactedCliPreview } from "@/utils";
 import ToolActionConfirmCard from "./ToolActionConfirmCard.vue";
 import DnsToolsCard from "./DnsToolsCard.vue";
-import EcaptureToolsCard from "./EcaptureToolsCard.vue";
 import McpToolsCard from "./McpToolsCard.vue";
 import NetworkPolicyCard from "./NetworkPolicyCard.vue";
 import PlayNetworkRecoveryCard from "./PlayNetworkRecoveryCard.vue";
@@ -410,7 +409,6 @@ allowed_ips={{ state.warp.allowedIps }}</pre>
       </section>
       <section class="tools-group" aria-labelledby="tools-debug-heading">
         <header class="tools-group-heading"><h3 id="tools-debug-heading">{{ t("诊断") }}</h3></header>
-      <SectionDisclosure title="eCapture"><EcaptureToolsCard /></SectionDisclosure>
       <SectionDisclosure title="MCP"><McpToolsCard /></SectionDisclosure>
       <SectionDisclosure :title="t('拓扑 / 路由')">
       <Card>

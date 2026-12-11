@@ -37,11 +37,10 @@ Protocol reference: [MCP tools, 2025-06-18](https://modelcontextprotocol.io/spec
   `magicnet_supervisor_control`.
 
 Existing service, subscription, application-policy, blocklist, backup, log,
-eCapture and config-editor tools remain available. The generic CLI tool remains
+and config-editor tools remain available. The generic CLI tool remains
 an explicit argv interface, never an arbitrary shell interpreter. Private tools
 can reveal configuration and traffic details; do not call them automatically for
-ordinary status summaries. Captures and throughput tests remain intentional,
-bounded actions.
+ordinary status summaries. Throughput tests remain intentional, bounded actions.
 
 The generic `magicnet_file_list` / `magicnet_file_read` tools refuse credential
 files and their staging/backup names, the `.config/sing-box` tree, module-update
@@ -54,7 +53,7 @@ last-state copies, `hotspot`, `app-policy`, and `network-access-recovery`).
 Application package lists, `selector-selections.json`, `dns-leak-guard.ifaces`,
 and eBPF `shared-interfaces.list` (including staging/backup names), routing/block domain lists (`route-*-domain-suffix.list`, `block-domain-suffix.list`, `block-allow-rules.list`, `community-ban-*.list`), `block.conf` and `proxy-chain.json` (including staging/backup names) are also private. These trees hold subscription sources, node credentials,
 Tailscale identities, whole-config recovery copies, SSID/BSSID watch text,
-and eCapture payloads under names such as `old-url` or `input-source`.
+and diagnostic payloads under names such as `old-url` or `input-source`.
 In-module symlink aliases receive the same checks. Public canonical state under
 `.state/machines` remains readable. `magicnet_log_read` always redacts URLs and
 secrets; the `redact` argument cannot disable that over MCP. Use

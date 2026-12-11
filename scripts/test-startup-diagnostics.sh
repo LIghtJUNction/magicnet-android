@@ -15,6 +15,9 @@ for stage in hotspot-offload subscription chain transparent hotspot dns tailscal
             MODDIR="$WORK/module"
             export MODDIR
             mkdir -p "$MODDIR/.state"
+            # Configuration ownership is observed by the real startup path.
+            # shellcheck disable=SC1091
+            . "$ROOT/src/MagicNet/lib/magicnet/primitives.sh"
             : >"$WORK/calls"
             : >"$WORK/scrub"
             test_step() {

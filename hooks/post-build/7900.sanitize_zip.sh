@@ -20,6 +20,7 @@ patterns=(
     '^\.config/sing-box/subscription-trust\.list($|/)'
     '(^|/)(mihomo|__mihomo__)(\.sh)?($|/)'
     '^bin/magicnet-ebpf$'
+    '^bin/ecapture$|^ecapture\.version$|^\.cache/assets/ecapture\.archive$'
     '^\.config/sing-box/\.dns-.*\.json$'
     '^\.config/sing-box/rules/sukka-chatgpt-voice\.json$|^(\.state|\.local/state)/chatgpt-voice(/|$)'
 )

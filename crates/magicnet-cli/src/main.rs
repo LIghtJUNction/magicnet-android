@@ -42,7 +42,6 @@ mod diagnostics_dns;
 mod diagnostics_routing;
 mod dns;
 mod ebpf_runtime;
-mod ecapture;
 #[cfg(test)]
 mod hotspot_tests;
 mod local_http;
@@ -63,6 +62,7 @@ mod rules;
 mod selector_store;
 mod service;
 mod state;
+mod subscription_config;
 mod subscription_groups;
 mod subscriptions;
 mod tailscale_control;
@@ -134,6 +134,9 @@ fn main() {
             Some("__singbox-launch") if args.len() == 1 => process::launch_singbox(&app),
             Some("__singbox-launch-worker") if args.len() == 1 => {
                 process::launch_singbox_worker(&app)
+            }
+            Some("__subscription-provider-prepare") => {
+                subscription_config::prepare_file(&app, &args[1..])
             }
             Some("__subscription-merge-groups") => {
                 subscription_groups::merge_files(&app, &args[1..])

@@ -140,7 +140,7 @@ fn private_module_path(relative: &Path) -> bool {
     // These trees contain credentials under arbitrary names: subscription
     // journals use old-url/input-source, caches hold node passwords, and
     // recovery checkpoints copy whole configs. Public state is in machines/.
-    // Runtime logs, eCapture output, and wifi-policy watch text live under
+    // Runtime logs, diagnostic output, and wifi-policy watch text live under
     // .log. magicnet_log_read is the redacting path; generic file reads
     // must not bypass it.
     if names
@@ -434,7 +434,7 @@ mod tests {
             ".log/service.log",
             ".log/wifi-policy.log",
             ".log/sing-box.log",
-            ".log/ecapture.pcapng",
+            ".log/packet-history.pcapng",
         ];
         for (index, path) in private_paths.iter().enumerate() {
             let target = root.join(path);

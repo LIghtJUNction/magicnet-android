@@ -164,6 +164,9 @@ check bash scripts/test-subscription-update-lock-safety.sh
 check bash scripts/test-subscription-input-source-safety.sh
 check bash scripts/test-subscription-transaction-journal-safety.sh
 check bash scripts/test-subscription-lifecycle.sh
+check sh scripts/test-provider-runtime.sh
+# This flow invokes Rust too; do not let the shell-only cache hide a changed CLI.
+CI_TEST_FORCE=1 check bash scripts/test-provider-subscription.sh
 check bash scripts/test-subscription-stop-safety.sh
 check bash scripts/test-webui-build-cache.sh
 check bash scripts/test-webui-lockfile-sync.sh

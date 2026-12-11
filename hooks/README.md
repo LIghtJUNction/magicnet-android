@@ -36,8 +36,6 @@ legacy layout.
 - `pre-build/5100.update_sing_box.sh` builds the checked-out
   `LIghtJUNction/sing-box` source snapshot for Android arm64 and records its
   source revision.
-- `pre-build/5150.update_ecapture.sh` installs the reviewed, SHA-256-locked
-  eCapture Android arm64 release.
 - `pre-build/5200.update_zashboard.sh` installs the reviewed, SHA-256-locked
   zashboard release into the sing-box configuration tree.
 - `pre-build/5450.update_sing_box_rules.sh` downloads a verified MagicNetRules

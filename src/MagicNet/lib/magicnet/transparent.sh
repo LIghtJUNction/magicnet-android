@@ -76,6 +76,7 @@ magicnet_ebpf_publish_state() {
 magicnet_singbox_apply_transparent_mode() {
     _config="${MODDIR}/.config/sing-box/config.json"
     [ -f "$_config" ] || return 0
+    _provider_config=$(magicnet_singbox_config_source) || return 1
     _mode="$(magicnet_transparent_mode)" || {
         magicnet_warn "transparent mode configuration is invalid"
         return 1
@@ -137,6 +138,7 @@ magicnet_singbox_apply_transparent_mode() {
         umask 077
         "$_jq" \
             --arg mode "$_mode" \
+            --arg config_source "$_provider_config" \
             --arg dns_strategy "$_dns_strategy" \
             --argjson tun_mtu "$_tun_mtu" \
             --arg udp_timeout "$_udp_timeout" \
@@ -152,6 +154,9 @@ magicnet_singbox_apply_transparent_mode() {
           {"type":"direct","tag":"magicnet-dns-in","listen":"127.0.0.1","listen_port":$dns_capture_port};
         def dns6_in:
           {"type":"direct","tag":"magicnet-dns6-in","listen":"::1","listen_port":$dns_capture_port};
+        def provider_app_boundary:
+          del(.include_uid, .exclude_uid, .include_package, .exclude_package)
+          | .exclude_uid = [0];
         def tun_in:
           ($saved_inbound * {
             "type":"tun","tag":"tun-in","interface_name":"magicnet0",
@@ -164,7 +169,8 @@ magicnet_singbox_apply_transparent_mode() {
               "fc00::/7","fe80::/10","ff00::/8","fd7a:115c:a1e0::/48"
             ],
             "mtu":$tun_mtu,"udp_timeout":$udp_timeout
-          } | del(.stack));
+          } | del(.stack)
+            | if $config_source == "provider" then provider_app_boundary else . end);
         def ebpf_in:
           ($saved_inbound * {
             "type":"ebpf","tag":"tun-in","mode":"hybrid",
@@ -183,7 +189,7 @@ magicnet_singbox_apply_transparent_mode() {
               "include_source_cidr":$shared_sources,
               "advanced":{"tc_priority":1}
             }
-          });
+          } | if $config_source == "provider" then .local |= provider_app_boundary else . end);
         def managed_inbound:
           ((.type // "") as $type | ($type == "tun" or $type == "ebpf" or $type == "tproxy" or $type == "redirect"))
           or ((.tag // "") == "mixed-in")
@@ -199,33 +205,50 @@ magicnet_singbox_apply_transparent_mode() {
           (.action // "") == "hijack-dns" and (.port // null) == 53 and
           (((.inbound // []) | if type == "array" then . else [.] end) | index("tun-in") != null);
         def ipv6_reject_rule: {"ip_version":6,"action":"reject","method":"default","no_drop":true};
+        def provider_ipv6_reject_rule:
+          ipv6_reject_rule + {"inbound":["mixed-in","tun-in"]};
+        def is_provider_local_rule:
+          . == {"inbound":["magicnet-dns-in"],"action":"hijack-dns"}
+          or . == {"inbound":["magicnet-dns-in","magicnet-dns6-in"],"action":"hijack-dns"}
+          or . == ebpf_dns_hijack_rule
+          or . == provider_ipv6_reject_rule;
         def legacy_ipv6_block_rule: {"ip_version":6,"outbound":"block"};
         def normalized_ipv6_reject_rule: {"ip_version":6,"action":"reject","no_drop":true};
         def is_managed_ipv6_guard: . == legacy_ipv6_block_rule or . == normalized_ipv6_reject_rule or . == ipv6_reject_rule;
         def is_dns_hijack_rule: (.action // "") == "hijack-dns";
         def is_icmp_block_rule: (.protocol // "") == "icmp" and (.outbound // "") == "block";
         def is_sniff_rule: (.action // "") == "sniff";
-        def normalize_sniff_rule: if (.action // "") == "sniff" then .inbound = ["mixed-in","tun-in"] else . end;
+        def normalize_sniff_rule: if $config_source != "provider" and (.action // "") == "sniff" then .inbound = ["mixed-in","tun-in"] else . end;
         def sniff_rule: {"inbound":["mixed-in","tun-in"],"action":"sniff"};
         .inbounds = (((.inbounds // []) | map(select(managed_inbound | not))) + [mixed_in,dns_in,(if $mode == "ebpf" then ebpf_in else tun_in end)] + (if $dns_strategy == "ipv4_only" then [] else [dns6_in] end))
         | .route.rules = (
-          ((.route.rules // [])
-            | map(select(references_managed_inbound | not))
-            | map(select(is_managed_ipv6_guard | not))
-            | map(select(is_ebpf_dns_hijack_rule | not))
-            | map(normalize_sniff_rule)) as $rules
-          | ([dns_hijack_rule] + (if $mode == "ebpf" then [ebpf_dns_hijack_rule] else [] end)
-              + (if any($rules[]?; is_sniff_rule) then $rules else [sniff_rule] + $rules end)) as $managed_rules
-          | if $dns_strategy == "ipv4_only" then
-              [$managed_rules[] | select(is_sniff_rule)]
-              + [dns_hijack_rule]
+          if $config_source == "provider" then
+            # Only remove exact rules emitted by this boundary. Business DNS
+            # hijacks, sniff actions and IPv6 rules retain their original order.
+            ((.route.rules // []) | map(select(is_provider_local_rule | not))) as $rules
+            | [dns_hijack_rule]
               + (if $mode == "ebpf" then [ebpf_dns_hijack_rule] else [] end)
-              + [$managed_rules[] | select(is_icmp_block_rule)]
-              + [ipv6_reject_rule]
-              + [$managed_rules[] | select((is_sniff_rule or is_dns_hijack_rule or is_icmp_block_rule or is_managed_ipv6_guard) | not)]
-            else $managed_rules end
+              + (if $dns_strategy == "ipv4_only" then [provider_ipv6_reject_rule] else [] end)
+              + $rules
+          else
+            ((.route.rules // [])
+              | map(select(references_managed_inbound | not))
+              | map(select(is_managed_ipv6_guard | not))
+              | map(select(is_ebpf_dns_hijack_rule | not))
+              | map(normalize_sniff_rule)) as $rules
+            | ([dns_hijack_rule] + (if $mode == "ebpf" then [ebpf_dns_hijack_rule] else [] end)
+                + (if any($rules[]?; is_sniff_rule) then $rules else [sniff_rule] + $rules end)) as $managed_rules
+            | if $dns_strategy == "ipv4_only" then
+                [$managed_rules[] | select(is_sniff_rule)]
+                + [dns_hijack_rule]
+                + (if $mode == "ebpf" then [ebpf_dns_hijack_rule] else [] end)
+                + [$managed_rules[] | select(is_icmp_block_rule)]
+                + [ipv6_reject_rule]
+                + [$managed_rules[] | select((is_sniff_rule or is_dns_hijack_rule or is_icmp_block_rule or is_managed_ipv6_guard) | not)]
+              else $managed_rules end
+          end
         )
-        | if $dns_strategy != "" then .dns.strategy = $dns_strategy else . end
+        | if $config_source != "provider" and $dns_strategy != "" then .dns.strategy = $dns_strategy else . end
     ' "$_config" >"$_tmp"
     ) && chmod 600 "$_tmp" && mv -f "$_tmp" "$_config" && chmod 600 "$_config"; then
         magicnet_ebpf_publish_state "$_mode" "$_pairs" || {
@@ -238,8 +261,10 @@ magicnet_singbox_apply_transparent_mode() {
         return 1
     fi
     rm -f "$_pairs" 2>/dev/null || true
-    import __singbox__
-    singbox_prepare_route_config "$_config" || true
+    if [ "$_provider_config" != provider ]; then
+        import __singbox__
+        singbox_prepare_route_config "$_config" || true
+    fi
     unset _config _mode _dns_strategy _tun_mtu _udp_timeout _dns_capture_port _tun_inet _tun_inet6 _jq _tmp _pairs _interfaces_json _sources_json _mode_state_dir _mode_state_tmp _current_inbound _current_type _saved_file _saved_inbound
 }
 

@@ -215,13 +215,6 @@ fn call_tool(tool: &str, args: &Value, server: &Server) -> String {
         "magicnet_speedtest" => run_cli(server, &["speedtest"]),
         "magicnet_topology" => run_cli(server, &["topology"]),
         "magicnet_sysroute_snapshot" => run_cli(server, &["sysroute", "snapshot"]),
-        "magicnet_ecapture_status" => run_cli(server, &["ecapture", "status"]),
-        "magicnet_ecapture_help" => {
-            run_cli_defaults(server, args, &["ecapture", "help"], &[("command", "tls")])
-        }
-        "magicnet_ecapture_tls" => ecapture_text(server, args, "tls"),
-        "magicnet_ecapture_gotls" => ecapture_text(server, args, "gotls"),
-        "magicnet_ecapture_pcap" => ecapture_pcap(server, args),
         "magicnet_support_bundle" => run_cli(server, &["support", "bundle"]),
         "magicnet_app_list" => run_cli(server, &["app", "list"]),
         "magicnet_app_packages" => {
@@ -351,38 +344,6 @@ fn backup_export(server: &Server, args: &Value) -> String {
         }
         _ => run_cli(server, &["backup", "export"]),
     }
-}
-
-fn ecapture_text(server: &Server, args: &Value, command: &str) -> String {
-    run_cli_owned(
-        server,
-        vec![
-            "ecapture".into(),
-            command.into(),
-            bounded_duration(args).to_string(),
-            arg(args, "pid").unwrap_or_else(|| "all".to_string()),
-            arg(args, "uid").unwrap_or_else(|| "all".to_string()),
-        ],
-    )
-}
-
-fn ecapture_pcap(server: &Server, args: &Value) -> String {
-    let mut values = vec![
-        "ecapture".to_string(),
-        "pcap".to_string(),
-        bounded_duration(args).to_string(),
-        arg(args, "ifname").unwrap_or_else(|| "wlan0".to_string()),
-    ];
-    if let Some(filter) = arg(args, "filter") {
-        values.extend(filter.split_whitespace().take(32).map(ToOwned::to_owned));
-    }
-    run_cli_owned(server, values)
-}
-
-fn bounded_duration(args: &Value) -> usize {
-    arg_usize(args, "duration_seconds")
-        .unwrap_or(15)
-        .clamp(1, 60)
 }
 
 fn run_cli_owned(server: &Server, args: Vec<String>) -> String {
@@ -1010,7 +971,7 @@ mod tests {
     }
 
     #[test]
-    fn removed_generic_write_tools_are_rejected() {
+    fn removed_tools_are_rejected() {
         let server = Server {
             moddir: PathBuf::from("/tmp"),
             cli: PathBuf::from("/bin/echo"),
@@ -1024,6 +985,11 @@ mod tests {
             "magicnet_dir_make",
             "magicnet_webui_build",
             "magicnet_download_to_downloads",
+            "magicnet_ecapture_status",
+            "magicnet_ecapture_help",
+            "magicnet_ecapture_tls",
+            "magicnet_ecapture_gotls",
+            "magicnet_ecapture_pcap",
         ] {
             let payload = json!({
                 "jsonrpc": "2.0",

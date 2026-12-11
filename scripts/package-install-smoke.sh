@@ -66,6 +66,12 @@ unzip -oq "$ZIP_PATH" -d "$MODPATH"
 # A real manager invokes customize.sh with SKIPUNZIP=1 and an empty
 # modules_update target. Keep only the installer entrypoint here so the test
 # proves customize.sh extracts its own install-time helpers before migration.
+# A manager may overlay the new ZIP onto a previous installation.
+mkdir -p "$MODPATH/.cache/assets" "$MODPATH/.log"
+printf '%s\n' 'retired binary' >"$MODPATH/bin/ecapture"
+printf '%s\n' 'retired version' >"$MODPATH/ecapture.version"
+printf '%s\n' 'retired cache' >"$MODPATH/.cache/assets/ecapture.archive"
+printf '%s\n' 'retained user diagnostic history' >"$MODPATH/.log/retired-capture.log"
 cp "$MODPATH/customize.sh" "$MANAGER_MODPATH/customize.sh"
 chmod 0755 "$MANAGER_MODPATH/customize.sh"
 mkdir -p "$MANAGER_MODPATH/bin"
@@ -188,7 +194,12 @@ fi
 [[ -x "$MODPATH/bin/magicnet-cli" ]] || fail "bin/magicnet-cli is not executable"
 [[ ! -e "$MODPATH/bin/magicnet-mcp-server" && ! -L "$MODPATH/bin/magicnet-mcp-server" ]] ||
     fail "retired bin/magicnet-mcp-server is present"
-[[ -x "$MODPATH/bin/ecapture" ]] || fail "bin/ecapture is not executable"
+for retired in bin/ecapture ecapture.version .cache/assets/ecapture.archive; do
+    [[ ! -e "$MODPATH/$retired" && ! -L "$MODPATH/$retired" ]] ||
+        fail "retired tool residue is present: $retired"
+done
+grep -qx 'retained user diagnostic history' "$MODPATH/.log/retired-capture.log" ||
+    fail "retiring tools removed user diagnostic history"
 [[ -L "$MODPATH/cli" ]] || fail "cli is not a symlink"
 [[ "$(readlink "$MODPATH/cli")" == "bin/magicnet-cli" ]] || fail "cli does not point to bin/magicnet-cli"
 [[ -x "$MODPATH/cli" ]] || fail "cli symlink target is not executable"
@@ -206,8 +217,6 @@ done
 if PATH="$MODPATH/bin:$PATH" command -v magicnet-mcp-server >/dev/null 2>&1; then
     fail "PATH still exposes retired magicnet-mcp-server"
 fi
-PATH="$MODPATH/bin:$PATH" command -v ecapture >/dev/null ||
-    fail "PATH cannot find ecapture through bin"
 
 grep -qx 'https://old.example/sing-box' "$MODPATH/.config/sing-box/subscription.url" ||
     fail "sing-box subscription was not preserved from previous install"

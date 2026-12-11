@@ -30,6 +30,8 @@ export const subscriptionDefaults: SubscriptionState = {
   userAgent: "",
   filters: [],
   preserveGroups: null,
+  configSource: null,
+  appliedConfigSource: null,
   configuredCount: 0,
   sourceMode: "url",
   updateRunning: false,

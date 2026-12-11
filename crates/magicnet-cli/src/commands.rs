@@ -2,7 +2,6 @@ use crate::chain::chain_cmd;
 use crate::config_editor::config_editor;
 use crate::diagnostics::{health, support, sysroute, topology};
 use crate::dns::dns_cmd;
-use crate::ecapture::ecapture_cmd;
 use crate::mcp::mcp;
 use crate::network::network_cmd;
 use crate::nodes::node_cmd;
@@ -55,7 +54,6 @@ const COMMANDS: &[CommandSpec] = commands! {
     "pingtest" => |app, _| pingtest(app), "";
     "speedtest" => |app, _| speedtest(app), "";
     "topology" => |app, _| topology(app), "";
-    "ecapture" => ecapture_cmd, "{status|version|help [tls|gotls|nspr|pcap]|tls [seconds] [pid|all] [uid|all]|gotls [seconds] [pid|all] [uid|all]|nspr [seconds] [pid|all] [uid|all]|pcap [seconds] <ifname> [pcap-filter ...]}";
     "sysroute" => |_, args| sysroute(&prefixed_args("sysroute", args)), "{list|snapshot|add-rule <priority> <table>|del-rule <priority>|add-route <table> <dest|default> <dev> [via]|del-route <table> <dest|default>}";
     "repair" => |app, _| repair(app), "";
     "support" => support, "{bundle|export}";
@@ -86,6 +84,53 @@ const COMMANDS: &[CommandSpec] = commands! {
     "diagnose" => |app, _| run_magicnet_function(app, "magicnet_action_diagnose"), "";
 };
 
+/// These edit policies owned by the MagicNet template. Device adaptation and
+/// generic runtime selectors remain available with a provider-owned base.
+fn is_magicnet_policy_mutation(args: &[String]) -> bool {
+    let name = args.first().map_or("", String::as_str);
+    let action = args.get(1).map_or("", String::as_str);
+    match (name, action) {
+        ("dns", "set" | "apply")
+        | ("route", "add-domain" | "remove-domain" | "apply")
+        | ("app", "mode" | "add" | "add-many" | "remove" | "apply")
+        | (
+            "block",
+            "enable" | "disable" | "community" | "url" | "update" | "add-domain" | "remove-domain"
+            | "allow-rule" | "unallow-rule" | "apply",
+        )
+        | (
+            "chain",
+            "enable" | "disable" | "set-upstream" | "set-exit" | "clear-upstream" | "clear-exit"
+            | "mode" | "select-upstream" | "select-exit",
+        )
+        | ("warp", "import-file" | "enable" | "disable" | "global" | "rule" | "apply")
+        | ("hotspot", "enable")
+        | ("config-editor", "sync-template" | "sync") => true,
+        // This alias enters the same MagicNet hotspot policy writer.
+        ("api", "select") => args.get(2).is_some_and(|group| group.trim() == "hotspot"),
+        _ => false,
+    }
+}
+
+fn guard_magicnet_policy(app: &App, args: &[String]) -> Result<(), String> {
+    if !is_magicnet_policy_mutation(args) {
+        return Ok(());
+    }
+    // The next subscription source may already differ from the committed base.
+    // A pending transaction or unreadable marker cannot authorize a policy write.
+    match crate::subscription_config::applied(app)? {
+        Some("magicnet") => Ok(()),
+        Some("provider") => Err(
+            "MagicNet policy controls are unavailable with provider configuration. Use configuration overrides or switch back to MagicNet configuration and update the subscription."
+                .into(),
+        ),
+        _ => Err(
+            "Configuration source is busy or unknown; retry after subscription recovery."
+                .into(),
+        ),
+    }
+}
+
 pub(crate) fn dispatch(app: &App, args: &[String]) -> Result<(), String> {
     let name = args.first().map_or("help", String::as_str);
     if matches!(name, "help" | "-h" | "--help") {
@@ -97,7 +142,14 @@ pub(crate) fn dispatch(app: &App, args: &[String]) -> Result<(), String> {
         .iter()
         .find(|command| command.name == name)
         .ok_or_else(|| unknown_command(args))?;
-    (command.handler)(app, &args[1..])
+    guard_magicnet_policy(app, args)?;
+    let result = (command.handler)(app, &args[1..]);
+    if is_magicnet_policy_mutation(args) {
+        // Only an attempted policy edit publishes its result. A source guard
+        // refusal must not write canonical state after preserving user intent.
+        crate::reconcile_state(app, "post-command");
+    }
+    result
 }
 
 /// Opt out known observations, rejected restart targets, and explicit publishers.
@@ -116,6 +168,10 @@ pub(crate) fn needs_state_reconcile(args: &[String]) -> bool {
         );
     }
     if !COMMANDS.iter().any(|command| command.name == name) {
+        return false;
+    }
+    // dispatch owns publication after the configuration-source guard succeeds.
+    if is_magicnet_policy_mutation(args) {
         return false;
     }
     let sub = args.get(1).map_or("", String::as_str);
@@ -140,19 +196,20 @@ pub(crate) fn needs_state_reconcile(args: &[String]) -> bool {
         ("tailscale", "" | "status") => false,
         ("network-access", "" | "status" | "inspect" | "check" | "automatic") => false,
         ("core", "selected") => false,
-        ("ecapture", "" | "status" | "version" | "help") => false,
         ("mcp", "" | "status" | "logs") => false,
         ("mode", "") => false,
-        ("node", "list" | "current") => false,
-        ("route" | "block", "list") => false,
-        ("app", "list" | "packages" | "recommendations") => false,
+        ("node", "" | "list" | "current" | "test" | "test-all") => false,
+        ("sub", "config-source") if action == "get" => false,
+        ("route" | "block", "" | "list") => false,
+        ("block", "diff") | ("dns" | "warp", "test") => false,
+        ("app", "" | "list" | "packages" | "recommendations") => false,
         ("api", "endpoint" | "groups" | "proxies" | "conns" | "stats" | "tailscale-status") => {
             false
         }
         ("support", "bundle" | "export") => false,
         ("sysroute", "list" | "snapshot") => false,
-        ("config-editor", "get" | "path") => false,
-        ("config-editor", "repo") => !matches!(action, "get" | "get-json"),
+        ("config-editor", "get" | "path" | "validate") => false,
+        ("config-editor", "repo" | "repository") => !matches!(action, "get" | "get-json"),
         (
             "sub",
             "list" | "get" | "status" | "file" | "copy-path" | "resolve-host" | "resolve-source"
@@ -249,6 +306,7 @@ fn subscription_command(app: &App, args: &[String]) -> Result<(), String> {
         Some("schedule") => sub_schedule(app, &full_args),
         Some("user-agent") => sub_user_agent(app, &full_args),
         Some("groups") => crate::subscription_groups::set(app, &args[1..]),
+        Some("config-source") => crate::subscription_config::command(app, &args[1..]),
         Some("filter") => sub_filter(app, &full_args),
         Some("resolve-host") => sub_resolve_host(&full_args),
         Some("resolve-source") => sub_resolve_source(app, &full_args),
@@ -270,7 +328,7 @@ fn subscription_command(app: &App, args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{needs_state_reconcile, unknown_command, COMMANDS};
+    use super::{is_magicnet_policy_mutation, needs_state_reconcile, unknown_command, COMMANDS};
     use std::collections::HashSet;
 
     fn usage_for(command: &str) -> String {
@@ -380,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn mutations_keep_post_command_reconciliation() {
+    fn mutations_keep_a_post_command_publication_owner() {
         for text in [
             "sub trust set encoded-policy",
             "sub trust clear",
@@ -423,7 +481,14 @@ mod tests {
                 .split_whitespace()
                 .map(str::to_string)
                 .collect::<Vec<_>>();
-            assert!(needs_state_reconcile(&args), "missing publication: {text}");
+            assert!(
+                needs_state_reconcile(&args) || is_magicnet_policy_mutation(&args),
+                "missing publication: {text}"
+            );
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/internal/provider_policy_commands.rs"]
+mod provider_policy_tests;

@@ -526,15 +526,6 @@ write_mock ipset 'exit 0'
 write_mock pkill 'exit 0'
 write_mock pidof 'exit 1'
 # shellcheck disable=SC2016
-write_mock ecapture '
-case "${1:-}" in
-    --version|version) echo "eCapture fake 0.0.0"; exit 0 ;;
-    tls|gotls|nspr) sleep 1; exit 0 ;;
-esac
-echo "eCapture fake 0.0.0"
-exit 0
-'
-# shellcheck disable=SC2016
 write_mock sing-box '
 case "${1:-}" in
     version) echo "sing-box fake 0.0.0"; exit 0 ;;
@@ -618,7 +609,6 @@ fi
 exit 0
 '
 cp "$MOCK_BIN/sing-box" "$MODDIR/bin/sing-box"
-cp "$MOCK_BIN/ecapture" "$MODDIR/bin/ecapture"
 cp "$MOCK_BIN/curl" "$MODDIR/bin/curl"
 cp "$MOCK_BIN/ss" "$MODDIR/bin/ss"
 cp "$MOCK_BIN/killall" "$MODDIR/bin/killall"
@@ -999,7 +989,6 @@ env MODDIR="$MODDIR" MODPATH="$MODDIR" PATH="$MOCK_BIN:$TOYBOX_APPLET_BIN:$ORIGI
 rg -q "^$MODDIR/bin/sing-box$" "$TMP/runtime-path.log"
 test ! -e "$MODDIR/bin/magicnet-mcp-server"
 test ! -L "$MODDIR/bin/magicnet-mcp-server"
-test -x "$MODDIR/bin/ecapture"
 
 MCP_TEST_PORT="$(
     python3 - <<'PY'

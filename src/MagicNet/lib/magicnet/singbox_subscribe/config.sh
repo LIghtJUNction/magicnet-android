@@ -781,6 +781,8 @@ magicnet_singbox_update_config_with_nodes() (
 )
 
 magicnet_singbox_replay_cached_outbounds() {
+    _replay_source=$(magicnet_singbox_config_source) || return 1
+    [ "$_replay_source" != provider ] || return 1
     _cached_outbounds="${MODDIR}/.state/sing-box/subscription-work/outbounds.json"
     [ -s "$_cached_outbounds" ] || {
         unset _cached_outbounds

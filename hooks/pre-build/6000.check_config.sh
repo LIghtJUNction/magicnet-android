@@ -66,6 +66,10 @@ can_run_kernel_check() {
 if [ "$MAGIC_SINGBOX" -ne 0 ] && [ -f "$magicnet_config_root/.config/sing-box/config.json" ]; then
     log_info "Checking sing-box JSON and 2026 policy..."
     check_singbox_json_policy "$magicnet_config_root/.config/sing-box/config.json" || exit 1
+    # A source switch must never use the live provider config as its template.
+    # Keep the exact packaged, rule-resolved MagicNet base beside the runtime.
+    install -m 0644 "$magicnet_config_root/.config/sing-box/config.json" \
+        "$magicnet_config_root/lib/magicnet/default-sing-box.json" || exit 1
 
     if can_run_kernel_check sing-box; then
         log_info "Checking sing-box config..."

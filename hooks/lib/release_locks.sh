@@ -23,12 +23,6 @@ release_lock_lookup() {
         RELEASE_LOCK_ASSET="jq-linux-arm64"
         RELEASE_LOCK_SHA256="8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309"
         ;;
-    ecapture)
-        RELEASE_LOCK_REPO="gojue/ecapture"
-        RELEASE_LOCK_TAG="v2.11.0"
-        RELEASE_LOCK_ASSET="ecapture-v2.11.0-android-arm64.tar.gz"
-        RELEASE_LOCK_SHA256="f962faafc0f715ffb016b86ddb841c6844c27bdb4f177b43c3e72d89c260234a"
-        ;;
     zashboard)
         RELEASE_LOCK_REPO="Zephyruso/zashboard"
         RELEASE_LOCK_TAG="v3.30.0"

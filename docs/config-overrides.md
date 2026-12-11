@@ -35,6 +35,24 @@ No shell fragments, JavaScript, or remote code are evaluated.
   Reset removes only override effects; subscription sources and other settings
   remain intact.
 
+## Subscription configuration sources
+
+The same active override applies to both MagicNet and provider bases. Provider
+mode accepts one complete sing-box JSON subscription and preserves its business
+policy; see [configuration sources](configuration-sources.md).
+
+A successful full-base import records a private generation identifier. The first
+materialization of that generation rebases the patch on the fresh configuration,
+without undoing an older generation's patch against coincidentally equal values.
+Ordinary repeated applies remain idempotent. The subscription journal backs up
+and restores the override checkpoint together with its configuration and source
+marker. A stopped import keeps its generation for the next startup; module
+upgrades preserve the selected intent and checkpoint.
+
+Direct UDP DNS sockets retain MagicNet's reserved bypass-mark bit, including
+when an override changes the provider resolver. Provider-selected lower bits
+remain intact. This device adaptation is included in the materialized checkpoint.
+
 ## Machine writes
 
 This feature explicitly extends the previously read-only JSON dispatcher.
@@ -82,8 +100,10 @@ Read the revision, preview the patch, save with `expected_revision`, then apply.
 The WebUI combines the last two actions in **Save and apply**; **Reset overrides**
 saves an empty patch and applies it. Saving alone keeps a visible pending state.
 
-Managed inbounds, the hotspot selector and discovered source rules, Clash API and cache-file settings cannot be changed by this
-editor. Use their dedicated controls. Arrays are replaced in full, including
+Managed inbounds, Clash API and cache-file settings cannot be changed by this
+editor. The MagicNet-owned hotspot selector and discovered source rules are also
+protected in MagicNet mode; a provider's identically named group remains editable.
+Use dedicated controls for the device boundaries. Arrays are replaced in full, including
 outbound arrays: a patch that pins an entire outbound list intentionally takes
 precedence over newly imported nodes until it is changed or reset.
 

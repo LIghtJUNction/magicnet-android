@@ -87,8 +87,19 @@ magicnet_startup_step() {
 # Candidate validation and startup materialize the same ordered policy graph.
 # Run it in this shell: normalizers publish state consumed by later stages.
 magicnet_materialize_singbox_runtime() {
+    magicnet_startup_step subscription magicnet_prepare_singbox_nodes_unlocked || return $?
+    _materialize_source=$(magicnet_singbox_config_source) || return 1
+    if [ "$_materialize_source" = provider ]; then
+        # Provider DNS, business rules and groups are authoritative. Keep only
+        # the Android entrypoints and local management boundary, then apply
+        # the user's persistent override as the final layer.
+        magicnet_startup_step transparent magicnet_singbox_apply_transparent_mode || return $?
+        magicnet_singbox_apply_zashboard || return 1
+        magicnet_startup_step dns-socket magicnet_singbox_apply_dns_socket_mark || return $?
+        magicnet_startup_step overrides magicnet_override_materialize_unlocked || return $?
+        return 0
+    fi
     set -- \
-        subscription magicnet_prepare_singbox_nodes_unlocked \
         chain magicnet_singbox_chain_apply \
         transparent magicnet_singbox_apply_transparent_mode \
         hotspot magicnet_singbox_apply_hotspot_policy \
@@ -116,6 +127,19 @@ magicnet_prepare_singbox_candidate_unlocked() {
     magicnet_materialize_singbox_runtime || return $?
     magicnet_startup_step config-check magicnet_validate_singbox_transparent_config
 }
+
+# The shared launcher normalizes MagicNet's default selector policy. A
+# provider candidate already owns that policy; shadow only that preparer in
+# this launch subshell, without editing or globally replacing kamfw helpers.
+magicnet_launch_singbox_runtime() (
+    _launch_config_source=$(magicnet_singbox_config_source) || return 1
+    if [ "$_launch_config_source" = provider ]; then
+        # Called indirectly by the shared singbox_start implementation.
+        # shellcheck disable=SC2329
+        singbox_prepare_route_config() { return 0; }
+    fi
+    singbox_start
+)
 
 magicnet_start_singbox_unlocked() {
     magicnet_module_disabled && return 1
@@ -163,7 +187,7 @@ magicnet_start_singbox_unlocked() {
     _singbox_gomemlimit="$(magicnet_singbox_runtime_memory_limit)"
     if GOMEMLIMIT="$_singbox_gomemlimit" \
         MAGICNET_SINGBOX_START_ATTEMPTS="${MAGICNET_SINGBOX_START_ATTEMPTS:-3}" \
-        magicnet_startup_step core-launch singbox_start; then
+        magicnet_startup_step core-launch magicnet_launch_singbox_runtime; then
         :
     else
         set -- "$?"

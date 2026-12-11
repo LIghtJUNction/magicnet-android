@@ -199,6 +199,22 @@ fn remove_previous(
 }
 
 fn candidate(app: &App, patch: &Value) -> Result<(Value, Value)> {
+    let generation = base_generation(app)?;
+    let previous = read(app, CHECKPOINT)?;
+    candidate_from_base(
+        app,
+        patch,
+        base_replaced(generation.as_deref(), previous.as_ref()),
+    )
+}
+
+fn base_replaced(generation: Option<&str>, previous: Option<&Value>) -> bool {
+    generation.is_some_and(|generation| {
+        previous.and_then(|saved| saved["base_generation"].as_str()) != Some(generation)
+    })
+}
+
+fn candidate_from_base(app: &App, patch: &Value, replaced_base: bool) -> Result<(Value, Value)> {
     if !patch.is_object() {
         return Err("override.invalid_patch");
     }
@@ -206,7 +222,11 @@ fn candidate(app: &App, patch: &Value) -> Result<(Value, Value)> {
     if !current.is_object() {
         return Err("override.invalid_state");
     }
-    let checkpoint = read(app, CHECKPOINT)?;
+    let checkpoint = if replaced_base {
+        None
+    } else {
+        read(app, CHECKPOINT)?
+    };
     let base = match checkpoint.as_ref() {
         Some(saved)
             if saved["schema"] == 1
@@ -247,14 +267,20 @@ fn candidate(app: &App, patch: &Value) -> Result<(Value, Value)> {
             }
         }
     }
-    protect_managed(&base, &effective)?;
+    let config_source =
+        crate::subscription_config::runtime_source(app).map_err(|_| "override.invalid_state")?;
+    if config_source == "provider" {
+        crate::subscription_config::normalize_provider_dns(&mut effective)
+            .map_err(|_| "override.invalid_patch")?;
+    }
+    protect_managed(&base, &effective, config_source)?;
     if effective.to_string().len() as u64 > LIMIT {
         return Err("override.too_large");
     }
     Ok((base, effective))
 }
 
-fn protect_managed(base: &Value, effective: &Value) -> Result<()> {
+fn protect_managed(base: &Value, effective: &Value, config_source: &str) -> Result<()> {
     // Preserve the entire managed capture/listener boundary, including root UID
     // exclusions, DNS listeners and loopback addresses, not only its mode label.
     for path in [
@@ -265,6 +291,10 @@ fn protect_managed(base: &Value, effective: &Value) -> Result<()> {
         if base.pointer(path) != effective.pointer(path) {
             return Err("override.protected_field");
         }
+    }
+    if config_source == "provider" {
+        // A provider's identically named selector is not a MagicNet-owned policy.
+        return Ok(());
     }
     // The hotspot watcher owns this selector and its discovered source rule.
     // Overriding them would make the watcher continuously undo/reapply intent.
@@ -365,23 +395,59 @@ pub(crate) fn save(app: &App, request: &Value, reset: bool) -> Result<Value> {
 // Called under the existing shell config lock, after runtime policy writers and
 // before core launch. Never invokes another lifecycle command from inside it.
 pub(crate) fn materialize(app: &App) -> Result<()> {
+    let generation = base_generation(app)?;
+    materialize_generation(app, generation.as_deref())
+}
+
+fn base_generation(app: &App) -> Result<Option<String>> {
+    let generation = match std::env::var("MAGICNET_OVERRIDE_BASE_GENERATION") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => crate::utils::read_module_text_bounded(
+            app,
+            Path::new(".state/sing-box/subscription-work/full-base-generation"),
+            129,
+        )
+        .map_err(|_| "override.invalid_state")?
+        .map(|text| text.trim_end_matches('\n').to_owned()),
+        Err(_) => return Err("override.invalid_state"),
+    };
+    if generation.as_ref().is_some_and(|value| {
+        value.is_empty()
+            || value.len() > 128
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    }) {
+        return Err("override.invalid_state");
+    }
+    Ok(generation)
+}
+
+fn materialize_generation(app: &App, generation: Option<&str>) -> Result<()> {
     if !app.moddir.join(ACTIVE_INTENT).exists() && !app.moddir.join(CHECKPOINT).exists() {
         return Ok(());
     }
     let _guard = lock(app)?;
     let desired = active_intent(app)?;
-    if read(app, CHECKPOINT)?.is_some_and(|saved| activation_blocked(&saved, &desired)) {
+    let previous = read(app, CHECKPOINT)?;
+    let replaced_base = base_replaced(generation, previous.as_ref());
+    if !replaced_base
+        && previous
+            .as_ref()
+            .is_some_and(|saved| activation_blocked(saved, &desired))
+    {
         return Ok(());
     }
-    if let Some(saved) = read(app, CHECKPOINT)? {
-        if saved["revision"] == desired["revision"]
+    if let Some(saved) = previous.as_ref() {
+        if !replaced_base
+            && saved["revision"] == desired["revision"]
             && saved["patch_hash"] == patch_hash(&desired["patch"])
             && read(app, CONFIG)?.as_ref() == saved.get("effective")
         {
             return Ok(());
         }
     }
-    let (base, effective) = candidate(app, &desired["patch"])?;
+    let (base, effective) = candidate_from_base(app, &desired["patch"], replaced_base)?;
     validate(app, &effective)?;
     let mut routing_base = base.clone();
     let mut plain_patch = desired["patch"].clone();
@@ -391,7 +457,13 @@ pub(crate) fn materialize(app: &App) -> Result<()> {
         .unwrap_or(Value::Null);
     merge(&mut routing_base, &plain_patch);
     let routing_owned = crate::routing_overlay::apply(&mut routing_base, &routing)?;
-    let checkpoint = json!({"schema":1,"revision":desired["revision"],"patch_hash":patch_hash(&desired["patch"]),"base":base,"effective":effective,"routing_owned":routing_owned});
+    let base_generation = generation.map(str::to_owned).or_else(|| {
+        previous
+            .as_ref()
+            .and_then(|saved| saved["base_generation"].as_str())
+            .map(str::to_owned)
+    });
+    let checkpoint = json!({"schema":1,"revision":desired["revision"],"patch_hash":patch_hash(&desired["patch"]),"base":base,"effective":effective,"routing_owned":routing_owned,"base_generation":base_generation});
     replace_module_text_files_transactionally(
         app,
         &[
@@ -551,6 +623,109 @@ pub(crate) fn message(code: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_hotspot_named_group_can_be_overridden_without_changing_device_boundaries() {
+        let app = fixture();
+        let base = json!({"inbounds":[{"type":"tun","tag":"tun-in"}],"outbounds":[{"type":"selector","tag":"hotspot","outbounds":["A","B"],"default":"A"}]});
+        fs::write(app.moddir.join(CONFIG), base.to_string()).unwrap();
+        let source = app.moddir.join(crate::subscription_config::APPLIED);
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "provider\n").unwrap();
+        let patch = json!({"outbounds":[{"type":"selector","tag":"hotspot","outbounds":["A","B"],"default":"B"}]});
+        let (_, effective) = candidate(&app, &patch).unwrap();
+        assert_eq!(effective["outbounds"][0]["default"], "B");
+        assert!(candidate(&app, &json!({"inbounds":[]})).is_err());
+        fs::write(source, "magicnet\n").unwrap();
+        assert_eq!(candidate(&app, &patch), Err("override.protected_field"));
+        fs::remove_dir_all(app.moddir).unwrap();
+    }
+
+    #[test]
+    fn stopped_import_preview_and_reset_use_the_new_base_before_materialization() {
+        let app = fixture();
+        let old = json!({"log":{"level":"warn"},"outbounds":[],"route":{"rules":[]}});
+        fs::write(app.moddir.join(CONFIG), old.to_string()).unwrap();
+        save(
+            &app,
+            &json!({"expected_revision":0,"patch":{"log":{"level":"info"}}}),
+            false,
+        )
+        .unwrap();
+        activate_intent(&app, Some(1)).unwrap();
+        materialize_generation(&app, Some("old")).unwrap();
+        let fresh = json!({"log":{"level":"info"},"outbounds":[],"route":{"rules":[]}});
+        fs::write(app.moddir.join(CONFIG), fresh.to_string()).unwrap();
+        let generation = app
+            .moddir
+            .join(".state/sing-box/subscription-work/full-base-generation");
+        fs::create_dir_all(generation.parent().unwrap()).unwrap();
+        fs::write(&generation, "new-stopped\n").unwrap();
+        let (base, effective) = candidate(&app, &json!({})).unwrap();
+        assert_eq!(base, fresh);
+        assert_eq!(effective, fresh);
+        let summary = preview(&app, &json!({"patch":{}})).unwrap();
+        assert_eq!(summary["changed_section_count"], 0);
+        save(&app, &json!({"expected_revision":1}), true).unwrap();
+        activate_intent(&app, Some(2)).unwrap();
+        materialize(&app).unwrap();
+        assert_eq!(read(&app, CONFIG).unwrap().unwrap(), fresh);
+        fs::remove_dir_all(app.moddir).unwrap();
+    }
+
+    #[test]
+    fn provider_override_udp_mark_is_recorded_and_repeatable() {
+        let app = fixture();
+        let config = json!({"dns":{"servers":[{"tag":"remote","type":"https","server":"dns.example.invalid"}]},"outbounds":[],"route":{"rules":[]}});
+        fs::write(app.moddir.join(CONFIG), config.to_string()).unwrap();
+        let source = app.moddir.join(crate::subscription_config::APPLIED);
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(source, "provider\n").unwrap();
+        let patch = json!({"dns":{"servers":[{"tag":"remote","type":"udp","server":"192.0.2.1","routing_mark":"0_77"}]}});
+        save(&app, &json!({"expected_revision":0,"patch":patch}), false).unwrap();
+        activate_intent(&app, Some(1)).unwrap();
+        materialize(&app).unwrap();
+        let effective = read(&app, CONFIG).unwrap().unwrap();
+        assert_eq!(
+            effective["dns"]["servers"][0]["routing_mark"],
+            0x4000_003f_u32
+        );
+        assert_eq!(
+            read(&app, CHECKPOINT).unwrap().unwrap()["effective"],
+            effective
+        );
+        materialize(&app).unwrap();
+        assert_eq!(read(&app, CONFIG).unwrap().unwrap(), effective);
+        save(&app, &json!({"expected_revision":1}), true).unwrap();
+        activate_intent(&app, Some(2)).unwrap();
+        materialize(&app).unwrap();
+        assert_eq!(read(&app, CONFIG).unwrap().unwrap(), config);
+        fs::remove_dir_all(app.moddir).unwrap();
+    }
+
+    #[test]
+    fn fresh_subscription_base_is_not_mistaken_for_previous_override_output() {
+        let app = fixture();
+        let first = json!({"log":{"level":"warn"},"outbounds":[],"route":{"rules":[]}});
+        fs::write(app.moddir.join(CONFIG), first.to_string()).unwrap();
+        save(
+            &app,
+            &json!({"expected_revision":0,"patch":{"log":{"level":"info"}}}),
+            false,
+        )
+        .unwrap();
+        activate_intent(&app, Some(1)).unwrap();
+        materialize_generation(&app, Some("first")).unwrap();
+        let fresh = json!({"log":{"level":"info"},"outbounds":[],"route":{"rules":[]}});
+        fs::write(app.moddir.join(CONFIG), fresh.to_string()).unwrap();
+        materialize_generation(&app, Some("provider-next")).unwrap();
+        materialize_generation(&app, Some("provider-next")).unwrap();
+        save(&app, &json!({"expected_revision":1}), true).unwrap();
+        activate_intent(&app, Some(2)).unwrap();
+        materialize_generation(&app, Some("provider-next")).unwrap();
+        assert_eq!(read(&app, CONFIG).unwrap().unwrap(), fresh);
+        fs::remove_dir_all(app.moddir).unwrap();
+    }
 
     #[test]
     fn routing_rebases_on_subscription_edits_and_reset_preserves_them() {
@@ -827,7 +1002,7 @@ mod tests {
             let mut effective = base.clone();
             merge(&mut effective, &patch);
             assert_eq!(
-                protect_managed(&base, &effective),
+                protect_managed(&base, &effective, "magicnet"),
                 Err("override.protected_field")
             );
         }

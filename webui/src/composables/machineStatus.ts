@@ -288,6 +288,8 @@ export function parseMachineSubscription(text: string): SubscriptionState | null
     schedule.enabled !== (schedule.interval_hours !== "off") || !validOwner(schedule.owner, schedule.running) ||
     !strings(configuration.sing_box_urls, 5, 65536) || !strings(configuration.filters, 32, 64) ||
     (configuration.preserve_groups !== undefined && typeof configuration.preserve_groups !== "boolean") ||
+    (configuration.config_source !== undefined && !["magicnet", "provider"].includes(configuration.config_source as string)) ||
+    (configuration.applied_config_source !== undefined && configuration.applied_config_source !== null && !["magicnet", "provider"].includes(configuration.applied_config_source as string)) ||
     typeof configuration.user_agent !== "string" || new TextEncoder().encode(configuration.user_agent).length > 256 ||
     /[\u0000-\u001f\u007f]/.test(configuration.user_agent) || !Array.isArray(data.source_usage) ||
     !safeCount(refresh.event_count) || !safeCount(refresh.error_count)) return null;
@@ -300,6 +302,8 @@ export function parseMachineSubscription(text: string): SubscriptionState | null
     singBox: configuration.sing_box_urls[0] || "", singBoxUrls: configuration.sing_box_urls.slice(),
     userAgent: configuration.user_agent, filters: configuration.filters.slice(),
     preserveGroups: typeof configuration.preserve_groups === "boolean" ? configuration.preserve_groups : null,
+    configSource: configuration.config_source === "magicnet" || configuration.config_source === "provider" ? configuration.config_source : null,
+    appliedConfigSource: configuration.applied_config_source === "magicnet" || configuration.applied_config_source === "provider" ? configuration.applied_config_source : null,
     sourceMode: source.mode === "local_file" ? "local" : "url", configuredCount: source.configured_count,
     sourceUsage: source.mode === "local_file" ? [] : parseSubscriptionSourceUsage(JSON.stringify(data.source_usage)),
     updateRunning: update.running === true, updateLockOwner: update.owner as string,

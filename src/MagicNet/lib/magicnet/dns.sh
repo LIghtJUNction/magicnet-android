@@ -29,6 +29,21 @@ magicnet_dns_bootstrap_server() {
     fi
 }
 
+# Keep provider resolver policy intact while exempting only sing-box's own
+# direct UDP DNS sockets from Android's local DNS capture. Preserve other mark
+# bits; a detour's socket is owned by its direct outbound, not the DNS server.
+magicnet_singbox_apply_dns_socket_mark() (
+    _dns_socket_config="$(magicnet_singbox_config_file)"
+    [ -f "$_dns_socket_config" ] || return 0
+    _dns_socket_jq="$(magicnet_require_jq "packaged jq is unavailable; DNS socket boundary rejected")" || return 1
+    _dns_socket_filter="$(magicnet_lib_dir)/dns_socket_mark.jq"
+    [ -f "$_dns_socket_filter" ] && [ ! -L "$_dns_socket_filter" ] || return 1
+    magicnet_jq_install_config "$_dns_socket_config" "${_dns_socket_config}.dns-socket.new" \
+        "$_dns_socket_jq" --arg operation apply \
+        --argjson dns_capture_singbox_mark "$(magicnet_dns_capture_singbox_mark)" \
+        -f "$_dns_socket_filter" "$_dns_socket_config"
+)
+
 magicnet_dns_apply_singbox() {
     _profile="$(magicnet_dns_profile)"
     _bootstrap_server="$(magicnet_dns_bootstrap_server)"

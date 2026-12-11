@@ -578,75 +578,52 @@ elif args == ['shell', 'ip link show magicnet0']:
 
 
 class FixtureToolsPinTests(unittest.TestCase):
-    """Exercise fixture pin and digest checks before any network or build work."""
+    """Exercise the retained helper's source pin before network or build work."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         for name in ('scripts/prepare-android-fixture-tools.sh',
-                     'hooks/lib/release_locks.sh'):
+                     'hooks/pre-build/4910.update_proxylink.sh'):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
-        self.lock = self.root / 'hooks/lib/release_locks.sh'
-        values = subprocess.check_output([
-            'bash', '-c', '. "$1"; release_lock_lookup ecapture; '
-            'printf "%s\\n" "$RELEASE_LOCK_REPO" "$RELEASE_LOCK_TAG" "$RELEASE_LOCK_ASSET"',
-            'fixture-pin', str(self.lock),
-        ], text=True).splitlines()
-        self.repo, self.tag, self.asset = values
+        self.hook = self.root / 'hooks/pre-build/4910.update_proxylink.sh'
+        self.pin = re.search(r'^PINNED_REV="([0-9a-f]{40})"$',
+                             self.hook.read_text(), re.M).group(1)
         self.bin = self.root / 'bin'
         self.bin.mkdir()
-        curl = self.bin / 'curl'
-        curl.write_text(f"""#!{sys.executable}
-import json, os, sys
-from pathlib import Path
-Path(os.environ['FIXTURE_CURL_LOG']).write_text(json.dumps(sys.argv[1:]))
-if os.environ['FIXTURE_DOWNLOAD_MODE'] == 'bad-digest':
-    Path(sys.argv[sys.argv.index('-o') + 1]).write_bytes(b'unverified download')
-else:
-    sys.exit(73)
-""")
-        curl.chmod(0o755)
         git = self.bin / 'git'
-        git.write_text('#!/bin/sh\n: > "$FIXTURE_GIT_LOG"\nexit 99\n')
+        git.write_text('#!/bin/sh\n: > "$FIXTURE_GIT_LOG"\nexit 73\n')
         git.chmod(0o755)
+        curl = self.bin / 'curl'
+        curl.write_text('#!/bin/sh\n: > "$FIXTURE_CURL_LOG"\nexit 99\n')
+        curl.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
-                        FIXTURE_CURL_LOG=str(self.root / 'curl.json'),
                         FIXTURE_GIT_LOG=str(self.root / 'git-called'),
+                        FIXTURE_CURL_LOG=str(self.root / 'curl-called'),
                         LC_ALL='C')
 
-    def run_prepare(self, mode='boundary'):
+    def run_prepare(self):
         return subprocess.run([
             'bash', str(self.root / 'scripts/prepare-android-fixture-tools.sh'),
             str(self.root / 'output'),
-        ], env=dict(self.env, FIXTURE_DOWNLOAD_MODE=mode),
-            text=True, capture_output=True, timeout=15)
+        ], env=self.env, text=True, capture_output=True, timeout=15)
 
-    def test_reviewed_fixture_pin_matches_current_production_release(self):
+    def test_reviewed_source_pin_reaches_git_without_retired_download(self):
         result = self.run_prepare()
         self.assertEqual(result.returncode, 73, result.stderr)
-        self.assertTrue(self.asset.endswith('-android-arm64.tar.gz'))
-        expected = (f'https://github.com/{self.repo}/releases/download/{self.tag}/'
-                    + self.asset.replace('-android-arm64.tar.gz', '-android-amd64.tar.gz'))
-        arguments = json.loads((self.root / 'curl.json').read_text())
-        self.assertIn(expected, arguments)
-        self.assertFalse((self.root / 'git-called').exists())
+        self.assertTrue((self.root / 'git-called').exists())
+        self.assertFalse((self.root / 'curl-called').exists())
 
-    def test_production_pin_change_refuses_before_download(self):
-        self.lock.write_text(self.lock.read_text().replace(self.tag, 'v0.0.0'))
+    def test_invalid_pin_refuses_before_network_or_build(self):
+        self.hook.write_text(self.hook.read_text().replace(self.pin, 'invalid'))
         result = self.run_prepare()
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn('fixture pin must be reviewed alongside the production pin', result.stderr)
-        self.assertFalse((self.root / 'curl.json').exists())
+        self.assertIn('invalid Proxylink pin', result.stderr)
         self.assertFalse((self.root / 'git-called').exists())
-
-    def test_unverified_download_refuses_before_extraction_or_build(self):
-        result = self.run_prepare('bad-digest')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('FAILED', result.stdout)
-        self.assertFalse((self.root / 'git-called').exists())
+        self.assertFalse((self.root / 'curl-called').exists())
         self.assertEqual(list((self.root / 'output').iterdir()), [])
 
 

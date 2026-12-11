@@ -46,6 +46,7 @@ import {
 import SubscriptionFilterCard from "./subscriptions/SubscriptionFilterCard.vue";
 import SubscriptionUserAgentCard from "./subscriptions/SubscriptionUserAgentCard.vue";
 import SubscriptionScheduleCard from "./subscriptions/SubscriptionScheduleCard.vue";
+import SubscriptionConfigSourceCard from "./subscriptions/SubscriptionConfigSourceCard.vue";
 import SubscriptionUsageList from "./subscriptions/SubscriptionUsageList.vue";
 import { buildSubscriptionUsageOverview } from "@/composables/subscriptionUsage";
 import SubscriptionLifecycleRecord from "./subscriptions/SubscriptionLifecycleRecord.vue";
@@ -81,9 +82,11 @@ const subscriptionFileInput = ref<HTMLInputElement | null>(null);
 const userAgentCardRef = ref<InstanceType<typeof SubscriptionUserAgentCard> | null>(null);
 const preserveGroups = computed(() => state.subscriptions.preserveGroups);
 const changingGroups = computed(() => isRunning('set-subscription-groups'));
+const providerConfig = computed(() => state.subscriptions.configSource === 'provider');
+const changingConfigSource = computed(() => isRunning('set-subscription-config-source'));
 const subscriptionReady = computed(() => state.subscriptionReadStatus === "ready");
 const isLocalSource = computed(() => state.subscriptions.sourceMode === "local");
-const canWrite = computed(() => state.hasKsu && subscriptionReady.value && !changingGroups.value
+const canWrite = computed(() => state.hasKsu && subscriptionReady.value && !changingGroups.value && !changingConfigSource.value
   && !state.busy && state.queueDepth === 0 && !backgroundTaskBlocksLaunch(state.backgroundTask));
 const readNotice = computed(() => !state.hasKsu
   ? t("在模块管理器中打开后可以读取和保存订阅。现在可以先编辑链接。")
@@ -519,6 +522,8 @@ async function copySummary(): Promise<void> {
           {{ t("管理来源") }} </Button>
       </div>
 
+    <SubscriptionConfigSourceCard />
+
     <div class="subscription-settings">
       <details class="settings-section">
         <summary>
@@ -532,7 +537,7 @@ async function copySummary(): Promise<void> {
       <details class="settings-section">
         <summary><span><Settings2 :size="17" />{{ t("订阅设置") }}</span><ChevronDown :size="17" /></summary>
         <div class="subscription-settings-content">
-          <div v-if="subscriptionReady && preserveGroups !== null" class="subscription-group-setting">
+          <div v-if="subscriptionReady && preserveGroups !== null && !providerConfig" class="subscription-group-setting">
             <div class="min-w-0">
               <h3 class="text-sm font-semibold">{{ t("保留订阅自带策略组") }}</h3>
               <p class="mt-1 text-xs text-[var(--mn-ink-muted)]">{{ t("适用于单个 Clash/Mihomo 订阅。已有来源会立即更新。") }}</p>

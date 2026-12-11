@@ -219,10 +219,23 @@ fn update(app: &App, group: &str, member: Option<&str>, checked: bool) -> Result
 }
 
 pub(crate) fn replay(app: &App) -> Result<usize, String> {
-    let values = {
+    // Activation can launch the next source before its work marker commits.
+    // Outside that internal target, a pending transaction is not a policy owner.
+    let source = if std::env::var_os("MAGICNET_SUB_CONFIG_SOURCE").is_some() {
+        crate::subscription_config::runtime_source(app)?
+    } else {
+        crate::subscription_config::applied(app)?
+            .ok_or("Configuration source is busy or unknown; retry after subscription recovery.")?
+    };
+    let mut values = {
         let _lock = lock(app)?;
         load(app)
     };
+    if source == "provider" {
+        // Keep the saved MagicNet intent for switching back, but never replay
+        // it into an unrelated provider-owned selector with the same tag.
+        values.remove("hotspot");
+    }
     if values.is_empty() {
         return Ok(0);
     }
