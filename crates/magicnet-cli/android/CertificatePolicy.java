@@ -84,21 +84,28 @@ public final class CertificatePolicy {
         return owned;
     }
 
-    /** The last owned count recorded in canonical state, or -1 when unknown. */
-    int recordedOwned() {
+    /** Last recorded value of a canonical state field, or null when absent/unreadable. */
+    String recordedField(String key) {
         Path state=module.resolve(".state/machines/certificate-policy.state");
         try {
             for(String line:new String(read(state),"UTF-8").split("\\r?\\n")) {
-                if(line.startsWith("owned=")) return Integer.parseInt(line.substring(6).trim());
+                if(line.startsWith(key+"=")) return line.substring(key.length()+1).trim();
             }
         } catch(Exception ignored) { }
-        return -1;
+        return null;
+    }
+    int recordedOwned() {
+        String v=recordedField("owned");
+        try { return v==null?-1:Integer.parseInt(v); } catch(Exception e) { return -1; }
     }
 
     /** Read-only scan of the source trust store; never modifies trust state. */
     Map<String,byte[]> scanTargets(List<String> rules,boolean print) throws Exception {
         Map<String,byte[]> targets=new TreeMap<>();
-        if(!Files.isDirectory(store,LinkOption.NOFOLLOW_LINKS)) return targets;
+        // An unavailable store is an unknown observation, never an empty match set:
+        // treating it as empty would re-enable owned roots and report false success.
+        if(!Files.isDirectory(store,LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("trust store unavailable: "+store);
         CertificateFactory factory=CertificateFactory.getInstance("X.509");
         try(DirectoryStream<Path> files=Files.newDirectoryStream(store)) {
             for(Path p:files) {
@@ -115,28 +122,78 @@ public final class CertificatePolicy {
         return targets;
     }
 
-    /** Reconcile the external trust store against canonical state without writing. */
-    void reportStatus(List<String> rules,boolean enabled) throws Exception {
+    /** True when a disabled marker is present, safe to read and byte-identical. */
+    boolean markerMatches(Path dest,byte[] expected) {
+        try {
+            if(Files.isSymbolicLink(dest) || !Files.isRegularFile(dest,LinkOption.NOFOLLOW_LINKS)) return false;
+            return Arrays.equals(read(dest),expected);
+        } catch(Exception e) { return false; } // changed/unsafe marker => drift
+    }
+
+    /**
+     * Read-only reconciliation of the external trust store against canonical state.
+     * Must never throw for bad rules, an unavailable store, or a tampered marker:
+     * it always prints configured/phase plus effective_owned and drift.
+     */
+    void reportStatus(boolean enabled) {
         System.out.println("configured="+enabled);
         Path state=module.resolve(".state/machines/certificate-policy.state");
-        if(Files.exists(state)) System.out.print(new String(read(state),"UTF-8"));
-        else System.out.println("phase=unknown");
-        Map<String,byte[]> owned=journalEntries();
-        Map<String,byte[]> targets=scanTargets(rules,false);
-        int effective=0; boolean drift=false;
+        try {
+            if(Files.exists(state)) System.out.print(new String(read(state),"UTF-8"));
+            else System.out.println("phase=unknown");
+        } catch(Exception e) { System.out.println("phase=unknown"); }
+
+        boolean drift=false;
+        // Parse rules defensively so status can diagnose, rather than crash on, bad config.
+        List<String> rules=Collections.emptyList();
+        boolean rulesOk=true;
+        try {
+            rules=lines(config.resolve("rules"));
+            for(String r:rules) matches("","",Collections.singletonList(r));
+            if(enabled && rules.isEmpty()) rulesOk=false;
+        } catch(Exception e) { rulesOk=false; }
+        if(!rulesOk) { System.out.println("rules=invalid"); drift=true; }
+
+        boolean storeOk=Files.isDirectory(store,LinkOption.NOFOLLOW_LINKS);
+        Map<String,byte[]> targets=new TreeMap<>();
+        if(storeOk && rulesOk) {
+            try { targets=scanTargets(rules,false); }
+            catch(Exception e) { storeOk=false; }
+        }
+        if(!storeOk) { System.out.println("store=unavailable"); drift=true; }
+
+        Map<String,byte[]> owned=new TreeMap<>();
+        try { owned=journalEntries(); } catch(Exception e) { drift=true; }
+        int effective=0;
         for(Map.Entry<String,byte[]> e:owned.entrySet()) {
-            Path dest=removed.resolve(e.getKey());
-            if(Files.exists(dest,LinkOption.NOFOLLOW_LINKS) && Arrays.equals(read(dest),e.getValue())) effective++;
-            else drift=true; // owned marker was restored or changed outside this module
+            if(markerMatches(removed.resolve(e.getKey()),e.getValue())) effective++;
+            else drift=true; // owned marker restored, changed or made unsafe externally
         }
-        for(Map.Entry<String,byte[]> e:targets.entrySet()) {
-            Path dest=removed.resolve(e.getKey());
-            if(!Files.exists(dest,LinkOption.NOFOLLOW_LINKS)) continue;
-            if(owned.containsKey(e.getKey())) continue; // already verified above
-            drift=true; // a matching certificate was disabled outside this module
-        }
+
+        // Inspect disabled markers independently of current rules so an external,
+        // unmatched marker cannot hide drift.
+        Set<String> markers=new TreeSet<String>();
+        try(DirectoryStream<Path> ds=Files.newDirectoryStream(removed)) {
+            for(Path p:ds) {
+                String n=p.getFileName().toString();
+                if(!n.matches("[0-9a-f]{8}\\.[0-9]+")) continue;
+                markers.add(n);
+                if(!owned.containsKey(n)) drift=true; // marker this module does not own
+            }
+        } catch(Exception ignored) { }
+
+        // A matching root that is still enabled while policy is on is also drift.
+        if(enabled && storeOk && rulesOk)
+            for(String n:targets.keySet()) if(!markers.contains(n)) drift=true;
+
         int recorded=recordedOwned();
         if(recorded>=0 && recorded!=effective) drift=true;
+        // Intent/phase disagreement catches an interrupt between the intent write
+        // and the pending publish; pending itself means in-progress, not reconciled.
+        String phase=recordedField("phase");
+        if(enabled && ("restored".equals(phase)||"failed".equals(phase))) drift=true;
+        if(!enabled && "disabled".equals(phase)) drift=true;
+
         System.out.println("effective_owned="+effective);
         System.out.println("drift="+(drift?"true":"false"));
     }
@@ -155,6 +212,7 @@ public final class CertificatePolicy {
         String m=String.valueOf(e.getMessage());
         if(m.contains("conflicting disabled certificate") || m.contains("disabled marker changed")) code="marker_conflict";
         else if(m.contains("too many certificate matches")) code="match_limit";
+        else if(m.contains("trust store unavailable")) code="store_unavailable";
         else if(m.contains("unsafe")) code="unsafe_path";
         publish("failed",-1,-1,"error="+code);
     }
@@ -164,15 +222,37 @@ public final class CertificatePolicy {
         if(!Files.exists(maxPath)) return DEFAULT_MAX_TARGETS;
         String mv=new String(read(maxPath),"UTF-8").trim();
         if(!mv.matches("[0-9]+")) throw new IOException("invalid max-targets");
-        return Integer.parseInt(mv);
+        try {
+            int n=Integer.parseInt(mv);
+            if(n<=0) throw new IOException("invalid max-targets"); // zero is not a valid limit
+            return n;
+        } catch(NumberFormatException e) { throw new IOException("invalid max-targets"); }
     }
 
     void run(String action) throws Exception {
         if(!Arrays.asList("apply","disable","restore","status","preview").contains(action))
             throw new IOException("usage: certificate-policy apply|disable|restore|status|preview");
         Path intent=config.resolve("enabled");
+
+        // Status is handled before any rule validation or scan so it can report
+        // recorded state even when rules are missing, empty or malformed.
+        if(action.equals("status")) {
+            String raw="false";
+            try { if(Files.exists(intent)) raw=new String(read(intent),"UTF-8").trim(); }
+            catch(Exception e) { System.out.println("intent=unreadable"); raw="false"; }
+            if(!"true".equals(raw) && !"false".equals(raw)) System.out.println("intent=invalid");
+            reportStatus("true".equals(raw));
+            return;
+        }
+
+        // Persist a transition phase BEFORE changing intent. If the process is
+        // killed between the intent write and publish("pending"), status sees
+        // "pending" (in progress) instead of an old phase that falsely looks reconciled.
+        if(action.equals("disable") || action.equals("restore"))
+            publish("pending",0,0);
         if(action.equals("restore")) atomic(intent,"false\n".getBytes("UTF-8"));
         if(action.equals("disable")) atomic(intent,"true\n".getBytes("UTF-8"));
+
         String value=Files.exists(intent)?new String(read(intent),"UTF-8").trim():"false";
         if(!value.equals("true")&&!value.equals("false")) throw new IOException("invalid enabled intent");
         boolean enabled=value.equals("true");
@@ -180,7 +260,6 @@ public final class CertificatePolicy {
         if(enabled&&rules.isEmpty()) throw new IOException("missing certificate rules");
         for(String rule:rules) matches("", "", Collections.singletonList(rule));
 
-        if(action.equals("status")) { reportStatus(rules,enabled); return; }
         if(action.equals("preview")) {
             Map<String,byte[]> preview=scanTargets(rules,true);
             System.out.println("matched="+preview.size());
@@ -191,9 +270,10 @@ public final class CertificatePolicy {
         Map<String,byte[]> targets=enabled
             ? scanTargets(rules,action.equals("disable"))
             : new TreeMap<String,byte[]>();
-        int max=configuredMaxTargets();
-        if(enabled && targets.size()>max)
-            throw new IOException("too many certificate matches ("+targets.size()+">"+max+"); narrow rules or raise max-targets");
+        // Only an operation that applies an enabled policy needs the limit.
+        // Parsing it on restore (or with disabled intent) would block recovery.
+        if(enabled && targets.size()>configuredMaxTargets())
+            throw new IOException("too many certificate matches ("+targets.size()+">"+configuredMaxTargets()+"); narrow rules or raise max-targets");
 
         publish("pending",targets.size(),0);
         Files.createDirectories(removed);
@@ -224,20 +304,28 @@ public final class CertificatePolicy {
         publish(enabled?"disabled":"restored",targets.size(),count);
         System.out.println("phase="+(enabled?"disabled":"restored")+" matched="+targets.size()+" owned="+count);
     }
+
     public static void main(String[] args) throws Exception {
         if(args.length!=4) throw new IOException("expected module store removed action");
         CertificatePolicy p=new CertificatePolicy(Paths.get(args[0]),Paths.get(args[1]),Paths.get(args[2]));
-        try(RandomAccessFile f=new RandomAccessFile(p.journal.getParent().resolve("lock").toFile(),"rw");
-            FileChannel ch=f.getChannel(); FileLock lock=ch.tryLock()) {
+        String action=args[3];
+        boolean mutating=!"status".equals(action) && !"preview".equals(action);
+        RandomAccessFile f=null; FileChannel ch=null; FileLock lock=null;
+        try {
+            f=new RandomAccessFile(p.journal.getParent().resolve("lock").toFile(),"rw");
+            ch=f.getChannel();
+            lock=ch.tryLock();
+            // Lock contention is a failure of a mutating action and must publish
+            // the promised normalized state, while keeping the lock safety check.
             if(lock==null) throw new IOException("certificate policy busy");
-            try {
-                p.run(args[3]);
-            } catch(Exception e) {
-                if(!"status".equals(args[3]) && !"preview".equals(args[3])) {
-                    try { p.publishFailed(e); } catch(Exception ignored) { }
-                }
-                throw e;
-            }
+            p.run(action);
+        } catch(Exception e) {
+            if(mutating) { try { p.publishFailed(e); } catch(Exception ignored) { } }
+            throw e;
+        } finally {
+            if(lock!=null) try { lock.release(); } catch(Exception ignored) { }
+            if(ch!=null) try { ch.close(); } catch(Exception ignored) { }
+            if(f!=null) try { f.close(); } catch(Exception ignored) { }
         }
     }
 }

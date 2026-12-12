@@ -127,3 +127,103 @@ with tempfile.TemporaryDirectory(prefix='magicnet-cert-test-') as tmp:
     assert result.returncode == 0, result.stderr + result.stdout
     assert (removed/'11111111.0').exists()
     print('PASS: status drift, normalized failed state, match limit, best-effort post-actions')
+
+    # === Sourcery review follow-ups ===
+
+    # R1: unavailable trust store must be unknown/error, never an empty match set
+    # that silently re-enables owned roots.
+    (config/'rules').write_text('keyword=china\n')
+    (config/'max-targets').unlink(missing_ok=True)
+    run('restore'); run('disable')
+    assert (removed/'11111111.0').exists()
+    store_backup = root/'store_backup'
+    shutil.move(str(store), str(store_backup))
+    run('apply', ok=False)
+    st = (module/'.state/machines/certificate-policy.state').read_text()
+    assert 'phase=failed' in st and 'error=store_unavailable' in st, st
+    assert (removed/'11111111.0').exists()   # marker preserved, roots not silently re-enabled
+    st = run('status')
+    assert 'store=unavailable' in st and 'drift=true' in st, st
+    shutil.move(str(store_backup), str(store))
+    run('restore')
+
+    # R2: malformed/irrelevant max-targets must not block restore.
+    run('disable')
+    assert (removed/'11111111.0').exists()
+    (config/'max-targets').write_text('not-a-number\n')
+    run('restore')   # limit is irrelevant when intent is disabled
+    assert not (removed/'11111111.0').exists()
+    (config/'max-targets').unlink()
+
+    # R3: zero limit is rejected and writes no marker.
+    (config/'max-targets').write_text('0\n')
+    run('disable', ok=False)
+    st = (module/'.state/machines/certificate-policy.state').read_text()
+    assert 'phase=failed' in st, st
+    assert not (removed/'11111111.0').exists()
+    (config/'max-targets').unlink()
+
+    # R4: status reports recorded state even with invalid rules, instead of crashing.
+    (config/'rules').write_text('bogus-rule-without-equals\n')
+    run('disable', ok=False)
+    st = run('status')
+    assert 'configured=true' in st and 'rules=invalid' in st and 'drift=true' in st, st
+    assert 'phase=' in st
+    (config/'rules').write_text('keyword=china\n')
+    run('restore')
+
+    # R5: status survives a tampered (symlink) owned marker and reports drift.
+    run('disable')
+    (removed/'11111111.0').unlink()
+    (removed/'11111111.0').symlink_to(root/'does-not-exist')
+    st = run('status')
+    assert 'effective_owned=0' in st and 'drift=true' in st, st
+    (removed/'11111111.0').unlink()
+    run('restore')
+
+    # R6/R7: status detects new matching roots and external (unmatched) markers.
+    run('disable')
+    st = run('status')
+    assert 'drift=false' in st, st
+    shutil.copy(store/'11111111.0', store/'33333333.0')   # new matching root
+    st = run('status')
+    assert 'drift=true' in st, st
+    (store/'33333333.0').unlink()
+    st = run('status')
+    assert 'drift=false' in st, st
+    shutil.copy(store/'22222222.0', removed/'22222222.0')  # external unmatched marker
+    st = run('status')
+    assert 'drift=true' in st, st
+    (removed/'22222222.0').unlink()
+    st = run('status')
+    assert 'drift=false' in st, st
+    run('restore')
+
+    # R8: lock contention on a mutating action publishes normalized failed state.
+    import fcntl
+    lock_path = module/'.state/certificate-policy/lock'
+    lf = open(lock_path, 'a+')
+    fcntl.lockf(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    run('disable', ok=False)   # busy lock -> publish failed, do not exit silently
+    st = (module/'.state/machines/certificate-policy.state').read_text()
+    assert 'phase=failed' in st, st
+    fcntl.lockf(lf, fcntl.LOCK_UN); lf.close()
+    run('restore')
+
+    # R9: intent/phase disagreement (interrupt between intent write and pending) is drift.
+    (config/'enabled').write_text('true\n')
+    st = run('status')
+    assert 'configured=true' in st and 'drift=true' in st, st
+    run('restore')
+
+    # R10: wrapper ignores a present-but-failing am (best-effort, no rc=1).
+    tools3 = root/'tools3'; tools3.mkdir()
+    (tools3/'id').write_text('#!/bin/sh\nprintf "0\\n"\n'); (tools3/'id').chmod(0o755)
+    (tools3/'java').write_text('#!/bin/sh\nexec "'+java_bin+'" "$@"\n'); (tools3/'java').chmod(0o755)
+    am_marker = root/'am-called'
+    (tools3/'am').write_text('#!/bin/sh\necho called >> "'+str(am_marker)+'"\nexit 1\n'); (tools3/'am').chmod(0o755)
+    env3 = dict(os.environ, PATH=str(tools3)+os.pathsep+'/bin:/usr/bin')
+    result = subprocess.run(['sh', str(prod_wrapper), 'disable'], env=env3, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr + result.stdout  # failing am ignored
+    assert am_marker.exists()   # am was invoked; its failure must not change rc
+    print('PASS: sourcery review follow-ups (store unknown, restore limit, zero limit, status resilience, drift coverage, lock failure, intent drift, best-effort am)')
