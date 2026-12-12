@@ -36,5 +36,31 @@ store changes; active apps may require restarting. Private app/Go/browser stores
 may ignore Android disable markers. A failed restore must be resolved before
 allowing the module manager to delete its ownership journal.
 
+Status and safety guarantees:
+
+- `status` reconciles the external trust store against canonical state: it reports
+  `configured=` (intent), the recorded `phase`/`owned`, plus `effective_owned=`
+  (owned markers still present and byte-identical) and `drift=true|false`. `status`
+  is read-only and never rewrites state. A `drift=true` means markers were changed
+  or created outside this module, so the recorded phase no longer reflects the
+  real trust store.
+- `preview` prints the exact match set before any trust-store write. `disable`
+  also prints every matched certificate so enabling the policy is an explicit,
+  informed action. Broad rules such as `keyword=china` can match far more roots
+  than intended; review the preview before enabling.
+- To bound accidental mass disabling, `disable` refuses to apply when the number
+  of matches exceeds a configurable limit. Default is 64; set
+  `.config/magicnet/certificate-policy/max-targets` to a positive integer to
+  override. On refusal, no marker is written and canonical state becomes
+  `phase=failed` with `error=match_limit`; narrow the rules (or deliberately
+  raise the limit) and retry.
+- Any failure during `apply`/`disable`/`restore` publishes `phase=failed` with a
+  normalized `error=` token (for example `marker_conflict`, `unsafe_path`).
+  Raw exception text is never persisted. Re-running `apply`/`restore` after
+  resolving the cause returns to `disabled`/`restored`.
+- The shell wrapper treats `restorecon` and the `TRUST_STORE_CHANGED` broadcast
+  as best-effort post-actions: missing tools, or `am` being unavailable early in
+  boot, do not turn a successful trust-store change into a reported failure.
+
 The ten markers previously created manually on the author's device are pre-existing
 user disables. They are deliberately not silently adopted by this implementation.

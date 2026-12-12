@@ -20,13 +20,21 @@ bridge="$MODDIR/libexec/certificate-policy.jar"
 CLASSPATH="$bridge" /system/bin/app_process /system/bin \
     io.github.magicnet.CertificatePolicy "$MODDIR" "$store" "$removed" "$action"
 rc=$?
+# Post-actions only refresh labels and notify listeners. They are best-effort:
+# a missing restorecon/am (or am being unavailable early in boot) must not turn
+# a successful trust-store change into a reported failure.
 case "$action" in
     apply|disable|restore)
         if [ -d "$removed" ]; then
-            chown system:system "$removed" && chmod 755 "$removed" &&
-                restorecon -RF "$removed" >/dev/null 2>&1 || rc=1
+            chown system:system "$removed" 2>/dev/null || :
+            chmod 755 "$removed" 2>/dev/null || :
+            if command -v restorecon >/dev/null 2>&1; then
+                restorecon -RF "$removed" >/dev/null 2>&1 || :
+            fi
         fi
-        am broadcast --user 0 -a android.security.action.TRUST_STORE_CHANGED >/dev/null 2>&1 || rc=1
+        if command -v am >/dev/null 2>&1; then
+            am broadcast --user 0 -a android.security.action.TRUST_STORE_CHANGED >/dev/null 2>&1 || :
+        fi
         ;;
 esac
 exit "$rc"
