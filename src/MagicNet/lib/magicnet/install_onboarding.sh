@@ -25,6 +25,12 @@ magicnet_onboarding_allowed() {
         [ "${MAGICNET_INSTALL_ONBOARDING:-1}" != 0 ] &&
         [ "${MAGICNET_SETUP:-1}" != 0 ] &&
         [ "${MAGIC_SINGBOX:-1}" != 0 ] || return 1
+    # Routine installs (including first installs) must finish without waiting
+    # for a browser. Keep the bounded interactive setup as an explicit opt-in.
+    case "${MAGICNET_SETUP:-}" in
+        force) ;;
+        *) [ "${MAGICNET_INSTALL_ONBOARDING:-0}" = 1 ] || return 1 ;;
+    esac
     case "${BOOTMODE:-}" in false | 0) return 1 ;; esac
     magicnet_onboarding_android_ready
 }
@@ -227,9 +233,8 @@ magicnet_onboarding_collect() (
 
 magicnet_install_onboarding() {
     magicnet_onboarding_allowed || return 0
-    # The browser onboarding is a deliberate install/update product entry point.
-    # Existing subscription state is restored before this function and is shown
-    # by the setup page; it must never suppress the browser launch on upgrades.
+    # Only explicitly requested setup may wait for browser input. Existing
+    # subscriptions are restored before this optional flow and remain editable.
     . "$MODPATH/lib/magicnet/onboarding/messages.sh" || return 1
     if magicnet_onboarding_collect; then
         return 0
