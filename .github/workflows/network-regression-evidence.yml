@@ -89,6 +89,7 @@ jobs:
           name: webui-page-evidence
           path: webui/test-results/
           if-no-files-found: error
+          retention-days: 7
   avd-storage:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

@@ -194,6 +194,18 @@ class WorkflowContractTests(unittest.TestCase):
         browser = next(step for step in steps if step.get('run') == 'bash scripts/quality-gate.sh webui-browser')
         self.assertLess(steps.index(browser), steps.index(upload))
 
+    def test_webui_page_evidence_is_kept_for_seven_days(self):
+        path = ROOT / '.github/workflows/network-regression-evidence.yml'
+        evidence = yaml.load(path.read_text(), Loader=UniqueLoader)
+        steps = evidence['jobs']['visual-evidence']['steps']
+        upload, = (step for step in steps
+                   if step.get('uses', '').startswith('actions/upload-artifact@')
+                   and step['with']['name'] == 'webui-page-evidence')
+        self.assertEqual(upload['if'], 'always()')
+        self.assertEqual(upload['with']['path'], 'webui/test-results/')
+        self.assertEqual(upload['with']['if-no-files-found'], 'error')
+        self.assertEqual(upload['with'].get('retention-days'), '7')
+
 
 class AggregateExecutionTests(unittest.TestCase):
     def setUp(self):
