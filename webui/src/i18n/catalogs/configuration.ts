@@ -1,4 +1,6 @@
 export default {
+  "保留策略组时只能使用一个来源。": ["Keeping policy groups requires a single source.", "Для сохранения групп нужен один источник."],
+  "追加链接": ["Append links", "Добавить ссылки"],
   "配置来源": ["Configuration source", "Источник конфигурации"],
   "使用 MagicNet 配置（默认）": ["Use MagicNet configuration (default)", "Конфигурация MagicNet (по умолчанию)"],
   "使用订阅商的配置": ["Use provider configuration", "Конфигурация провайдера"],

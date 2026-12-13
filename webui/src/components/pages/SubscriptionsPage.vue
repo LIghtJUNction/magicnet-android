@@ -2,9 +2,9 @@
 import { t } from "@/i18n";
 import {
   ClipboardPaste,
+  Check,
   FileUp,
   RefreshCw,
-  Save,
   ShieldCheck,
   ChevronDown,
   Settings2,
@@ -34,7 +34,6 @@ import {
   buildSubscriptionSavePlan,
   formatSubscriptionSummary,
   reconcileSubscriptionEditor,
-  summarizeSubscriptionInput,
   type PendingSubscriptionApply,
   type SubscriptionPreview,
 } from "./subscriptionPreview";
@@ -108,21 +107,37 @@ watch(pendingSubscriptionDraft, (value) => {
   acceptOnboardingDraft(takePendingSubscriptionDraft());
 });
 
-const inputSummary = computed(() => summarizeSubscriptionInput(singBoxText.value));
 const subscriptionPreview = computed<SubscriptionPreview[]>(() => buildSubscriptionPreview(singBoxText.value).slice(0, 8));
 const savePlan = computed(() => buildSubscriptionSavePlan(singBoxText.value));
+const sourceLimitConflict = computed(() => subscriptionReady.value
+  && (providerConfig.value || preserveGroups.value === true) && savePlan.value.lines.length > 1);
+const invalidDraft = computed(() => savePlan.value.status === "error" || sourceLimitConflict.value);
 const configured = computed(() => state.subscriptions.configuredCount > 0 || state.subscriptions.singBoxUrls.length > 0);
 const canonicalDraft = computed(() => savePlan.value.lines.join("\n"));
 const canApply = computed(() => {
   if (savePlan.value.status === "idle") return configured.value;
-  if (savePlan.value.status === "error") return false;
+  if (invalidDraft.value) return false;
   const loadedPlan = buildSubscriptionSavePlan(lastLoadedSnapshot.value);
   const loadedCanonical = loadedPlan.status === "idle" || loadedPlan.status === "error"
     ? lastLoadedSnapshot.value.trim()
     : loadedPlan.lines.join("\n");
   return !configured.value || canonicalDraft.value !== loadedCanonical;
 });
-const applyLabel = computed(() => !subscriptionReady.value ? t("保存并应用") : configured.value && !canonicalDraft.value
+const removing = computed(() => subscriptionReady.value && configured.value && savePlan.value.status === "idle");
+const draftMessage = computed(() => {
+  if (savePlan.value.status === "error") return savePlan.value.message;
+  if (sourceLimitConflict.value) return providerConfig.value
+    ? t("使用订阅商配置前，请先保留一个订阅来源。")
+    : t("保留策略组时只能使用一个来源。");
+  if (savePlan.value.status === "idle") {
+    if (subscriptionReady.value && providerConfig.value) return t("需要一个完整的 sing-box JSON 订阅。仅节点或 Clash/Mihomo 订阅请使用 MagicNet 配置。");
+    if (subscriptionReady.value && preserveGroups.value) return t("保留策略组时只能使用一个来源。");
+    return t("粘贴订阅链接，每行一个，最多 5 个。也可导入本地文件。");
+  }
+  if (subscriptionReady.value && configured.value && !dirty.value) return t("已保存");
+  return savePlan.value.message;
+});
+const applyLabel = computed(() => !subscriptionReady.value ? t("保存并应用") : removing.value
   ? t("移除所有来源") : configured.value ? t("保存并应用") : t("添加并启用"));
 const usageRows = computed(() => buildSubscriptionUsageOverview(state.subscriptions));
 const lifecycleRunning = computed(() => subscriptionLifecycleRunning(state.backgroundTask, state.subscriptions.updateRunning));
@@ -215,6 +230,7 @@ watch(canWrite, (ready) => {
 watch(singBoxText, (value) => {
   summaryCopied.value = false;
   if (!syncingEditor.value) {
+    actionMessage.value = "";
     confirmClear.value = false;
     editRevision.value += 1;
     dirty.value = value !== lastLoadedSnapshot.value;
@@ -224,7 +240,10 @@ watch(singBoxText, (value) => {
 
 watch(() => state.backgroundTask.status, async (status) => {
   if (!isSubscriptionBackgroundArgs(state.backgroundTask.args)) return;
-  if (status === "done") await refreshSubs(true);
+  if (status === "done") {
+    actionMessage.value = "";
+    await refreshSubs(true);
+  }
   // A polling timeout is not proof that the device transaction failed.
   if (status === "error") {
     pendingApply.value = null;
@@ -330,13 +349,20 @@ async function applySubscriptions(): Promise<void> {
 
 async function pasteSubscriptions(): Promise<void> {
   await withAction("paste-subscriptions", async () => {
+    const revision = editRevision.value;
+    const draft = singBoxText.value;
+    const panel = editorPanel.value;
     const text = (await readClipboardText()).trim();
+    // A clipboard permission prompt can outlive an edit, a readback or this page.
+    if (revision !== editRevision.value || draft !== singBoxText.value || !panel?.isConnected || panel !== editorPanel.value) return;
     if (!text) {
       showActionMessage(t("剪贴板为空或不可读取，可以长按输入框粘贴。"));
       return;
     }
-    singBoxText.value = text;
-    showActionMessage(t("已粘贴 {value} 行，请检查后保存。", { value: text.split(/\r?\n/).filter((line) => line.trim()).length }));
+    singBoxText.value = draft.trim() ? `${draft.trimEnd()}\n${text}` : text;
+    await nextTick();
+    const editor = panel.querySelector("textarea");
+    if (editor) editor.scrollTop = editor.scrollHeight;
   });
 }
 
@@ -424,7 +450,7 @@ async function copySummary(): Promise<void> {
     <input ref="subscriptionFileInput" class="hidden" type="file" accept=".yaml,.yml,.json,.txt,.list,.conf,application/json,application/yaml,text/yaml,text/plain" @change="importLocalSubscriptions">
     <PageHeader :title="t('订阅')">
       <template #actions>
-        <Button variant="ghost" :disabled="!state.hasKsu" :loading="state.subscriptionReadStatus === 'loading' || isRunning('refresh-subs')" :aria-label="t('重新读取订阅状态')" @click="withAction('refresh-subs', () => refreshSubs())">
+        <Button variant="ghost" size="icon" :disabled="!state.hasKsu" :loading="state.subscriptionReadStatus === 'loading' || isRunning('refresh-subs')" :aria-label="t('重新读取订阅状态')" @click="withAction('refresh-subs', () => refreshSubs())">
           <RefreshCw :size="18" aria-hidden="true" />
         </Button>
 
@@ -436,14 +462,13 @@ async function copySummary(): Promise<void> {
       <p>{{ readNotice }}</p>
     </section>
 
-    <section v-if="configured || dirty" class="subscription-overview">
+    <section v-if="configured" class="subscription-overview">
       <div class="subscription-summary">
-        <span v-if="configured">
+        <span>
           {{ t("{value} 个来源", { value: sourceCount }) }}
           <span v-if="state.subscriptions.lastImportedCount > 0">{{ t("· {value} 个节点", { value: state.subscriptions.lastImportedCount }) }}</span>
           <span v-if="!subscriptionReady"> · {{ t("上次读取") }}</span>
         </span>
-        <span v-if="dirty" class="unsaved-note">{{ t("有未保存的更改") }}</span>
       </div>
     </section>
 
@@ -456,40 +481,41 @@ async function copySummary(): Promise<void> {
         <Button size="sm" variant="ghost" @click="openEditor">{{ t("检查来源") }}</Button>
       </div>
     </section>
-    <p v-if="actionMessage" class="subscription-feedback" role="status">{{ actionMessage }}</p>
+    <p v-if="actionMessage && !lifecycleRunning" class="subscription-feedback" role="status">{{ actionMessage }}</p>
 
     <section v-if="editorOpen || !configured" id="subscription-editor" ref="editorPanel" class="source-editor" :aria-label="t('编辑订阅来源')">
       <div class="editor-heading">
-        <div>
-          <h3>{{ configured ? t("管理订阅来源") : subscriptionReady ? t("添加第一个订阅") : t("编辑订阅来源") }}</h3>
-          <p>{{ t("粘贴订阅链接，每行一个，最多 5 个。也可导入本地文件。") }}</p>
-        </div>
+        <h3>{{ configured ? t("管理订阅来源") : subscriptionReady ? t("添加第一个订阅") : t("编辑订阅来源") }}</h3>
+        <span v-if="dirty" class="unsaved-note">{{ t("有未保存的更改") }}</span>
       </div>
-      <Textarea
-        v-model="singBoxText"
-        class="source-textarea"
-        spellcheck="false"
-        autocomplete="off"
-        autocapitalize="none"
-        autocorrect="off"
-        inputmode="url"
-        placeholder="https://example.com/subscription"
-        :aria-label="t('订阅链接，每行一个')"
-        aria-describedby="subscription-validation"
-      />
-      <div id="subscription-validation" class="editor-validation" role="status" :data-error="savePlan.status === 'error'">
-        <span>{{ savePlan.status === 'idle' ? t("支持 Clash / Mihomo、sing-box 与分享链接订阅") : savePlan.message }}</span>
-        <span v-if="inputSummary.duplicate || inputSummary.overLimit">{{ t("有效 {value} · 重复 {value2} · 超限 {value3}", { value: inputSummary.valid, value2: inputSummary.duplicate, value3: inputSummary.overLimit }) }}</span>
-      </div>
-      <div class="editor-actions">
-        <div class="source-save-actions">
-          <Button v-if="configured" variant="ghost" :disabled="lifecycleRunning" @click="cancelEditing">{{ t("取消") }}</Button>
-          <Button :disabled="!canWrite || !canApply || lifecycleRunning || state.busy || sourceWriteRunning" :loading="isRunning('apply-subscriptions')" @click="applySubscriptions"><component :is="subscriptionReady && configured && !canonicalDraft ? Trash2 : Save" :size="16" />{{ applyLabel }}</Button>
-        </div>
+      <div class="source-input" :data-error="invalidDraft">
+        <Textarea
+          v-model="singBoxText"
+          class="source-textarea"
+          spellcheck="false"
+          autocomplete="off"
+          autocapitalize="none"
+          autocorrect="off"
+          inputmode="url"
+          placeholder="https://example.com/subscription"
+          :aria-label="t('订阅链接，每行一个')"
+          :aria-invalid="invalidDraft"
+          aria-describedby="subscription-validation"
+        />
         <div class="source-import-actions">
-          <Button variant="outline" :loading="isRunning('paste-subscriptions')" @click="pasteSubscriptions"><ClipboardPaste :size="16" />{{ t("粘贴链接") }}</Button>
-          <Button variant="outline" :loading="isRunning('apply-local-subscription')" :disabled="!canWrite || lifecycleRunning || state.busy || sourceWriteRunning" @click="chooseLocalSubscriptions"><FileUp :size="16" />{{ t("导入文件") }}</Button>
+          <Button variant="ghost" :loading="isRunning('paste-subscriptions')" @click="pasteSubscriptions"><ClipboardPaste :size="16" />{{ singBoxText.trim() ? t("追加链接") : t("粘贴链接") }}</Button>
+          <Button variant="ghost" :loading="isRunning('apply-local-subscription')" :disabled="!canWrite || lifecycleRunning || state.busy || sourceWriteRunning" @click="chooseLocalSubscriptions"><FileUp :size="16" />{{ t("导入文件") }}</Button>
         </div>
+      </div>
+      <div id="subscription-validation" class="editor-validation" role="status" :data-error="invalidDraft">
+        <Check v-if="!invalidDraft && savePlan.status === 'ok'" class="draft-check" :size="16" aria-hidden="true" />
+        <span>{{ draftMessage }}</span>
+      </div>
+      <div class="source-save-actions">
+        <Button v-if="configured" variant="ghost" :disabled="lifecycleRunning" @click="cancelEditing">{{ t("取消") }}</Button>
+        <Button :variant="removing ? 'destructive' : 'default'" :disabled="!canWrite || !canApply || lifecycleRunning || state.busy || sourceWriteRunning" :loading="isRunning('apply-subscriptions')" @click="applySubscriptions">
+          <Trash2 v-if="removing" :size="16" />{{ applyLabel }}
+        </Button>
       </div>
       <details v-if="subscriptionPreview.length" class="source-preview">
         <summary>{{ t("检查来源") }} <ChevronDown :size="15" /></summary>
@@ -575,13 +601,31 @@ async function copySummary(): Promise<void> {
 .usage-footnote { margin: 0 0 28px; color: var(--mn-ink-muted); font-size: .8125rem; line-height: 1.6; }
 .source-editor { margin: 24px 0 32px; scroll-margin-top: 120px; }
 .subscription-overview ~ .source-editor { padding-top: 22px; border-top: 1px solid var(--mn-border); }
+.editor-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
 .editor-heading h3 { margin: 0; font-size: 1rem; font-weight: 600; }
-.editor-heading p { margin: 8px 0 0; color: var(--mn-ink-muted); font-size: .875rem; line-height: 1.65; }
-.source-textarea { margin-top: 20px; min-height: 144px; font-size: max(16px, .875rem); line-height: 1.7; overflow-wrap: anywhere; }
-.editor-validation { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 18px; color: var(--mn-ink-muted); font-size: .8125rem; }
+.source-input { margin-top: 16px; padding: 4px; border: 1px solid var(--mn-border); border-radius: var(--mn-radius-lg); background: var(--mn-surface-input); }
+.source-input:focus-within { border-color: var(--mn-focus); box-shadow: 0 0 0 1px var(--mn-focus); }
+.source-input[data-error="true"] { border-color: var(--mn-danger); }
+.source-input[data-error="true"]:focus-within { box-shadow: 0 0 0 1px var(--mn-danger); }
+.source-input .source-textarea:focus-visible { outline: none; }
+@media (forced-colors: active) {
+  .source-input .source-textarea:focus-visible { outline: 2px solid Highlight; }
+}
+.source-input .source-textarea { display: block; min-height: 100px; font-size: max(16px, .875rem); line-height: 1.6; overflow-wrap: anywhere; border: none; box-shadow: none; }
+.editor-validation { display: flex; align-items: flex-start; gap: 6px; min-height: 1.6em; margin: 10px 0 18px; color: var(--mn-ink-muted); font-size: .8125rem; line-height: 1.6; overflow-wrap: anywhere; }
 .editor-validation[data-error="true"] { color: var(--mn-danger); }
-.editor-actions, .source-import-actions, .source-save-actions, .preview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.editor-actions { justify-content: space-between; }
+.draft-check { flex: none; margin-top: 2px; color: var(--mn-accent); }
+.source-import-actions, .source-save-actions, .preview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.source-import-actions { gap: 4px; }
+.source-import-actions > :deep(button) { padding-inline: 10px; color: var(--mn-ink-soft); }
+.source-save-actions { justify-content: flex-end; }
+.source-save-actions > :deep(button:last-child) { min-width: 180px; }
+@media (prefers-reduced-motion: no-preference) {
+  .source-input { transition: border-color 150ms ease-out; }
+  .draft-check { animation: confirm-draft 180ms var(--mn-motion-spring); }
+  summary > svg:last-child { transition: transform 180ms var(--mn-motion-spring); }
+}
+@keyframes confirm-draft { from { opacity: 0; transform: scale(.7); } }
 .source-preview { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--mn-border); }
 .source-preview summary, .settings-section > summary { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; font-size: .875rem; color: var(--mn-ink-soft); }
 summary::-webkit-details-marker { display: none; }
@@ -600,13 +644,6 @@ details[open] > summary > svg:last-child { transform: rotate(180deg); }
 .settings-section > summary > span:first-child { min-width: 0; }
 .settings-section > summary > span:first-child > svg { flex: 0 0 auto; }
 .subscription-settings-content { display: grid; gap: 24px; padding: 8px 0 24px; }
-@media (max-width: 600px) {
-  .source-save-actions { order: 1; }
-  .editor-actions { align-items: stretch; gap: 16px; }
-  .source-import-actions, .source-save-actions { width: 100%; }
-  .source-import-actions > *, .source-save-actions > :last-child { flex: 1; }
-  .subscription-summary { flex-wrap: wrap; gap: 6px; }
-}
 
 .subscription-overview { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 8px 0 0; }
 .subscription-primary-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 24px; }
@@ -618,15 +655,9 @@ details[open] > summary > svg:last-child { transform: rotate(180deg); }
   .subscription-primary-actions > :deep(button) { min-width: 0; min-height: 52px; padding-inline: 14px; white-space: normal; overflow-wrap: anywhere; }
   .subscription-read-notice, .subscription-feedback { margin: 16px 0; padding: 16px; border-radius: 12px; }
   .editor-heading h3 { font-size: 1.0625rem; line-height: 1.5; }
-  .editor-heading p { max-width: 36ch; font-size: .8125rem; line-height: 1.7; }
-  .source-textarea { margin-top: 16px; min-height: 132px; border-radius: 12px; }
-  .editor-validation { margin-bottom: 16px; line-height: 1.6; }
-  .editor-actions { display: grid; gap: 12px; }
-  .source-save-actions { order: 0; display: flex; gap: 8px; width: 100%; }
-  .source-save-actions > :last-child { flex: 1; min-height: 52px; }
-  .source-import-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 8px; }
-  .source-import-actions > :deep(button) { min-height: 44px; min-width: 0; padding-inline: 10px; white-space: normal; overflow-wrap: anywhere; }
-  .source-save-actions > :deep(button) { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .source-save-actions > :deep(button:last-child) { min-width: 0; flex: 1; min-height: 52px; }
+  .source-import-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .source-import-actions > :deep(button), .source-save-actions > :deep(button) { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .source-preview { margin-top: 20px; }
   .source-preview summary { min-height: 52px; }
   .subscription-usage-workspace { padding-top: 4px; }
@@ -636,5 +667,9 @@ details[open] > summary > svg:last-child { transform: rotate(180deg); }
   .settings-section > summary > span:first-child { gap: 10px; overflow-wrap: anywhere; }
   .settings-section > summary > :deep(.update-outcome) { min-width: 0; max-width: 48%; font-size: .75rem; white-space: normal; overflow-wrap: anywhere; }
   .subscription-settings-content { gap: 24px; }
+}
+@media (max-width: 380px) {
+  .source-import-actions:lang(ru) { grid-template-columns: minmax(0, 1fr); }
+  .subscription-update-action:not(:lang(zh)) :deep(.mn-button__content > svg) { display: none; }
 }
 </style>

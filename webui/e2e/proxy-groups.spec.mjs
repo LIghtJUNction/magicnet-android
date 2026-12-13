@@ -113,12 +113,15 @@ test("selection feedback waits for readback and leaves the previous mark on mism
   const south = page.locator(".proxy-node").filter({ hasText: "South" });
   await expect(north).toHaveAttribute("aria-pressed", "true");
   const selectSouth = async (observed) => {
-    const originalY = (await south.boundingBox()).y;
+    // Compare document coordinates: Playwright may scroll a short landscape viewport
+    // to reach the row without any row-layout shift.
+    const documentY = () => south.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+    const originalY = await documentY();
     await south.click();
     await page.waitForFunction(() => typeof window.finishSelection === "function");
     await expect(south).toHaveAttribute("aria-busy", "true");
     // On the first selection there is no prior mismatch notice to dismiss.
-    if (observed === "North") expect((await south.boundingBox()).y).toBeCloseTo(originalY, 0);
+    if (observed === "North") expect(await documentY()).toBeCloseTo(originalY, 0);
     await page.evaluate(() => {
       window.finishSelection();
       window.finishSelection = null;

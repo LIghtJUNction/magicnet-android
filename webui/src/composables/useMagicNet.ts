@@ -823,21 +823,33 @@ async function refreshPackages(
   quiet = false,
   foregroundToken?: number,
 ): Promise<boolean> {
-  const query = state.packageQuery.trim();
   const uiToken = foregroundToken ?? foregroundUiGate.current();
   const allowBusy = foregroundToken !== undefined;
-  const outcome = await runShellOutcome(`${CLI} --json app inspect`,t("读取已安装应用"),true,"--json app inspect",false,"read");
-  let catalog = outcome.ok ? parsePackageCatalog(decodeMachineData(outcome.stdout,"app.inspect")) : null;
+  const outcome = await runShellOutcome(`${CLI} --json app inspect`, t("读取已安装应用"), true, "--json app inspect", false, "read");
+  let catalog = outcome.ok ? parsePackageCatalog(decodeMachineData(outcome.stdout, "app.inspect")) : null;
   if (!catalog && ["machine.unsupported_command", "app.catalog_unsupported", "app.catalog_unavailable"].includes(machineErrorCode(outcome.stdout) || "")) {
-    const fallback = await runShellOutcome(`${CLI} app packages ${shellQuote(query)}`,t("读取已安装应用"),true,"app packages [private-query]",false,"read");
+    const query = state.packageQuery.trim();
+    const fallback = await runShellOutcome(`${CLI} app packages`, t("读取已安装应用"), true, "app packages", false, "read");
     if (fallback.ok) catalog = parsePackages(fallback.stdout);
+    // The legacy CLI caps its output at 300 names. A targeted read can find
+    // later packages, but must never replace the unfiltered list.
+    if (catalog && catalog.length >= 300 && query) {
+      const extra = await runShellOutcome(`${CLI} app packages ${shellQuote(query)}`, t("读取已安装应用"), true, "app packages [private-query]", false, "read");
+      if (!extra.ok) catalog = null;
+      else {
+        const known = new Set(catalog.map((app) => app.packageName));
+        catalog.push(...parsePackages(extra.stdout).filter((app) => !known.has(app.packageName)));
+      }
+    }
   }
   if (!catalog) {
     if (!quiet) markQuietFailure(t("读取已安装应用"),"[error] app.catalog_unavailable",uiToken,allowBusy);
     return false;
   }
   if (canUpdateRefreshUi(uiToken, allowBusy)) {
-    state.packages = catalog.filter((item) => !query || `${item.appLabel} ${item.packageName}`.toLowerCase().includes(query.toLowerCase()));
+    // AppsPage filters locally. The policy preview and routing editor need
+    // the full inventory, even when a search is active during refresh.
+    state.packages = catalog;
   }
   return true;
 }

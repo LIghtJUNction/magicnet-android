@@ -47,8 +47,7 @@ ln -s "$(command -v jq)" "$MODDIR/bin/jq"
 
 # Refresh deadlines survive supervisor recreation without introducing a new
 # state file or waking repeatedly. Simulated clock; no network or real sleeps.
-(
-  export MODDIR="$fixture/deadline"
+check_refresh_deadlines() (
   mkdir -p "$MODDIR/.state/sing-box"
   status="$MODDIR/.state/sing-box/subscription-status"
   now=1797007893
@@ -78,6 +77,7 @@ ln -s "$(command -v jq)" "$MODDIR/bin/jq"
   interval=86400
   assert_delay 85500
 )
+MODDIR="$fixture/deadline" check_refresh_deadlines
 
 # A completed process stop does not prove that the owned network resources
 # were removed. Preserve the cleanup result, including unknown ownership.

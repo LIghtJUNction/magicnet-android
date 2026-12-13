@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { t } from "@/i18n";
+import { locale, t } from "@/i18n";
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
-import { Check, ChevronDown, Copy, Loader2, RefreshCw } from "lucide-vue-next";
+import { Check, ChevronDown, Copy, Gauge, Loader2, RefreshCw } from "lucide-vue-next";
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import SearchField from "@/components/ui/SearchField.vue";
@@ -15,6 +15,8 @@ import { matchingProxyGroups, matchingProxyGroupNodes, proxyDisplayName, proxyNa
 
 const { runCli, state } = useMagicNet();
 const { isRunning, withAction } = useActionLock();
+const PAGE_SIZE = 9;
+const SAMPLE_SIZE = 16;
 const rawOutput = ref("");
 const initialRead = ref(true);
 const copied = ref(false);
@@ -35,9 +37,9 @@ const primaryGroups = computed(() => {
   const groups = new Map(snapshot.value?.groups.map((group) => [group.name, group]));
   const proxy = groups.get("proxy");
   if (!proxy) return [];
-  const children = proxy.proxies.flatMap((name) => {
+  const children = [...new Set(proxy.proxies)].flatMap((name) => {
     const group = groups.get(name);
-    return group && name !== "proxy-auto" ? [group] : [];
+    return group && group !== proxy && name !== "proxy-auto" ? [group] : [];
   });
   return [proxy, ...children];
 });
@@ -49,9 +51,29 @@ const visibleGroups = computed(() => {
   const initial = groupQuery.value.trim() || !primary.length ? 8 : 0;
   return [...primary, ...additional.slice(0, initial + extraGroupLimit.value)];
 });
-watch(groupQuery, () => {
+// The sample uses the same order as the list, including the pinned current node.
+// Reuse one pass over each group's full membership while an action is pending.
+const groupRows = computed(() => visibleGroups.value.map((group) => {
+  const matches = matchingProxyGroupNodes(group, groupQuery.value);
+  const visible = matches.slice(0, nodeLimits.value.get(group.name) ?? PAGE_SIZE);
+  const delays = groupDelays.value.get(group.name);
+  const byName = new Map(delays?.map((entry) => [entry.node, entry]));
+  return {
+    group,
+    count: matches.length,
+    remaining: matches.length - visible.length,
+    currentVisible: visible.includes(group.now),
+    sample: matches.slice(0, SAMPLE_SIZE),
+    nodes: visible.map((name) => ({ name, delay: byName.get(name) })),
+    stats: delays && buildNodeDelayStats(delays),
+  };
+}));
+watch([groupQuery, locale], () => {
   extraGroupLimit.value = 0;
-  nodeLimits.value = new Map();
+  nodeLimits.value.clear();
+  // A new map also invalidates in-flight tests, including an A → B → A search.
+  groupDelays.value = new Map();
+  copied.value = false;
 });
 
 function currentRead(version: number): boolean {
@@ -86,42 +108,22 @@ async function refreshGroups(): Promise<void> {
   }
 }
 
-async function testGroup(group: ProxyGroupSummary): Promise<void> {
-  const nodes = group.proxies.slice(0, 16);
-  if (!nodes.length) return;
+async function testGroup(group: ProxyGroupSummary, nodes: string[]): Promise<void> {
+  if (!nodes.length || isRunning("proxy-groups-refresh") || isRunning("proxy-groups-select")) return;
   await withAction(`proxy-group-test-${group.name}`, async () => {
     const version = snapshotVersion;
+    const results = groupDelays.value;
+    results.delete(group.name);
     const output = await runCli(`node test-all ${nodes.map(shellQuote).join(" ")}`, t("测速 {name}", { name: group.name }));
-    if (!currentRead(version)) return;
+    if (!currentRead(version) || results !== groupDelays.value) return;
     const requested = new Set(nodes);
-    const entries = parseNodeTestAll(output).filter((entry) => requested.has(entry.node));
-    groupDelays.value.set(group.name, entries);
+    const entries = execFailed(output) ? [] : parseNodeTestAll(output).filter((entry) => requested.has(entry.node));
+    results.set(group.name, entries);
   });
 }
 
-function requestUseFastest(group: ProxyGroupSummary): void {
-  const fastest = groupDelayStats(group).fastest;
-  if (!fastest) {
-    state.output = t("请先测速本组，且至少需要一个可用节点。");
-    return;
-  }
-  void selectNode(group, fastest.node);
-}
-
-function groupDelayStats(group: ProxyGroupSummary) {
-  return buildNodeDelayStats(groupDelays.value.get(group.name) || []);
-}
-
-function visibleGroupNodes(group: ProxyGroupSummary): string[] {
-  return matchingProxyGroupNodes(group, groupQuery.value).slice(0, nodeLimits.value.get(group.name) ?? 9);
-}
-
-function remainingGroupNodes(group: ProxyGroupSummary): number {
-  return matchingProxyGroupNodes(group, groupQuery.value).length - visibleGroupNodes(group).length;
-}
-
 function showMoreNodes(group: ProxyGroupSummary): void {
-  nodeLimits.value.set(group.name, (nodeLimits.value.get(group.name) ?? 9) + 9);
+  nodeLimits.value.set(group.name, (nodeLimits.value.get(group.name) ?? PAGE_SIZE) + PAGE_SIZE);
 }
 
 async function selectNode(group: ProxyGroupSummary, node: string): Promise<void> {
@@ -157,14 +159,11 @@ async function selectNode(group: ProxyGroupSummary, node: string): Promise<void>
 }
 
 async function copyReport(): Promise<void> {
-  const report = visibleGroups.value.flatMap((group) => {
-    const stats = groupDelayStats(group);
-    const delays = groupDelays.value.get(group.name) || [];
+  const report = groupRows.value.flatMap(({ group, nodes, stats = buildNodeDelayStats([]) }) => {
     return [
       `${sanitizeProxyName(group.name)} type=${group.type} now=${sanitizeProxyName(group.now || "none")} count=${group.proxies.length}`,
       `delay_tested=${stats.tested} usable=${stats.usable} failed=${stats.failed} median_ms=${stats.medianMillis ?? "none"} parsed_usable_percent=${stats.usablePercent} fastest=${stats.fastest ? `${sanitizeNodeText(stats.fastest.node)} ${sanitizeNodeText(stats.fastest.summary)}` : "none"}`,
-      ...visibleGroupNodes(group).map((node) => {
-        const delay = delays.find((entry) => entry.node === node);
+      ...nodes.map(({ name: node, delay }) => {
         return `  - ${sanitizeProxyName(node)}${delay ? ` delay=${sanitizeNodeText(delay.summary)} quality=${delay.quality}` : ""}`;
       })
     ];
@@ -199,8 +198,8 @@ onBeforeUnmount(() => {
     <div class="proxy-groups-toolbar">
       <h3 class="sr-only">{{ t("代理组") }}</h3>
       <SearchField v-model="groupQuery" :placeholder="t('搜索代理组或节点')" />
-      <Button size="sm" variant="ghost" :loading="isRunning('proxy-groups-refresh')" :disabled="isRunning('proxy-groups-select')" @click="refreshGroups">
-        <RefreshCw :size="18" aria-hidden="true" /><span class="sr-only">{{ t("刷新") }}</span>
+      <Button size="icon" variant="ghost" :aria-label="t('刷新')" :loading="isRunning('proxy-groups-refresh')" :disabled="isRunning('proxy-groups-select')" @click="refreshGroups">
+        <RefreshCw :size="18" aria-hidden="true" />
       </Button>
     </div>
     <p role="status" :class="selectionMessage ? 'text-sm text-[var(--mn-warning)]' : 'sr-only'">
@@ -208,21 +207,48 @@ onBeforeUnmount(() => {
     </p>
 
     <div v-if="visibleGroups.length" class="proxy-groups-list grid gap-3">
-      <details v-for="(group, index) in visibleGroups" :key="group.name"
+      <details v-for="({ group, nodes, stats, count, remaining, sample, currentVisible }, index) in groupRows" :key="group.name"
         :open="index === 0 || !!groupQuery.trim()" class="proxy-group min-w-0 border-t border-[var(--mn-border)]">
         <summary class="proxy-group-heading">
           <div>
             <h4 class="inline break-words text-base font-semibold">{{ proxyNameLabel(group.name) }}</h4>
-            <small v-if="index === 0" class="group-count">{{ t("{visible} / {total} 组", { visible: visibleGroups.length, total: filteredGroups.length }) }}</small>
+            <small class="group-count">{{ t("{count} 个节点", { count }) }}</small>
           </div>
           <ChevronDown :size="18" aria-hidden="true" />
-          <span class="break-words text-sm text-[var(--mn-ink-muted)]" :class="{ 'current-in-list': group.now && visibleGroupNodes(group).includes(group.now) }">
+          <span class="break-words text-sm text-[var(--mn-ink-muted)]" :class="{ 'current-in-list': group.now && currentVisible }">
             {{ t("当前选择") }} · {{ proxyDisplayName(group.now || t("未选择")) }}
           </span>
         </summary>
-        <TransitionGroup tag="div" name="choice" class="proxy-node-list grid md:grid-cols-2 xl:grid-cols-3">
+        <details v-if="count" class="proxy-measure">
+          <summary>
+            <Gauge :size="16" aria-hidden="true" />
+            <span>{{ t("测速与诊断") }}</span>
+            <ChevronDown :size="15" aria-hidden="true" />
+          </summary>
+          <div class="proxy-group-tools mb-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
+            <p class="text-sm text-[var(--mn-ink-muted)]" role="status">
+              <template v-if="stats?.tested">
+                {{ t("已测 {tested} · 可用 {usable} · 最快 {fastest}", {
+                  tested: stats.tested, usable: stats.usable,
+                  fastest: stats.fastest ? proxyDisplayName(stats.fastest.node) + " · " + stats.fastest.delayMillis + " ms" : t("无"),
+                }) }}
+              </template>
+              <template v-else-if="stats">{{ t("测速失败") }}</template>
+              <template v-else>{{ groupQuery.trim() ? t("仅测试前 16 个匹配节点。") : t("可测速本组前 16 个节点。") }}</template>
+            </p>
+            <Button size="sm" variant="outline" :loading="isRunning(`proxy-group-test-${group.name}`)"
+              :disabled="isRunning('proxy-groups-select') || isRunning('proxy-groups-refresh')" @click="testGroup(group, sample)">
+              {{ groupQuery.trim() ? t("测速匹配项") : t("测速本组") }}
+            </Button>
+            <Button size="sm" variant="secondary"
+              :disabled="!stats?.fastest || stats.fastest.node === group.now || group.type.toLowerCase() !== 'selector' || isRunning('proxy-groups-select') || isRunning('proxy-groups-refresh')"
+              @click="stats?.fastest && selectNode(group, stats.fastest.node)">{{ t("使用最快") }}</Button>
+          </div>
+        </details>
+        <!-- Animate moves only. A filtered-out row must stop being clickable immediately. -->
+        <TransitionGroup tag="div" :css="false" move-class="choice-move" class="proxy-node-list grid md:grid-cols-2 xl:grid-cols-3">
           <button
-            v-for="node in visibleGroupNodes(group)"
+            v-for="{ name: node, delay } in nodes"
             :key="`${group.name}-${node}`"
             class="proxy-node"
             :aria-busy="pendingSelection?.group === group.name && pendingSelection.node === node || undefined"
@@ -238,27 +264,17 @@ onBeforeUnmount(() => {
             </Transition>
             <Loader2 v-if="pendingSelection?.group === group.name && pendingSelection.node === node && node !== group.now"
               class="node-mark motion-safe:animate-spin" :size="18" aria-hidden="true" />
-            <span v-if="groupDelays.get(group.name)?.find((entry) => entry.node === node)" class="proxy-node-delay mt-1 text-xs text-[var(--mn-ink-muted)]">
-              {{ sanitizeNodeText(groupDelays.get(group.name)?.find((entry) => entry.node === node)?.summary || "") }}
-              · {{ nodeDelayQualityLabel(groupDelays.get(group.name)?.find((entry) => entry.node === node)?.quality || "failed") }}
+            <span v-if="delay" class="proxy-node-delay">
+              <template v-if="delay.delayMillis !== null">
+                {{ delay.delayMillis }} ms<span class="sr-only">{{ nodeDelayQualityLabel(delay.quality) }}</span>
+              </template>
+              <template v-else>{{ t("失败") }}</template>
             </span>
           </button>
         </TransitionGroup>
-        <Button v-if="remainingGroupNodes(group) > 0" class="mt-3 w-full" size="sm" variant="ghost" @click="showMoreNodes(group)">
-          {{ t("显示更多节点（还有 {count} 个）", { count: remainingGroupNodes(group) }) }}
+        <Button v-if="remaining > 0" class="mt-3 w-full" size="sm" variant="ghost" @click="showMoreNodes(group)">
+          {{ t("显示更多节点（还有 {count} 个）", { count: remaining }) }}
         </Button>
-        <details class="mt-2">
-          <summary class="cursor-pointer py-2 text-sm">{{ t("测速与诊断") }}</summary>
-        <div class="proxy-group-tools mb-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
-          <p class="text-xs text-[var(--mn-ink-muted)]">
-            <template v-if="groupDelayStats(group).tested"> {{ t("已测 {tested} · 可用 {usable} · 最快 {fastest}", { tested: groupDelayStats(group).tested, usable: groupDelayStats(group).usable, fastest: groupDelayStats(group).fastest?.summary || t("无") }) }}
-            </template>
-            <template v-else>{{ t("可测速本组前 16 个节点。") }}</template>
-          </p>
-          <Button size="sm" variant="outline" :loading="isRunning(`proxy-group-test-${group.name}`)" @click="testGroup(group)">{{ t("测速本组") }}</Button>
-          <Button size="sm" variant="secondary" :disabled="!groupDelayStats(group).fastest || group.type.toLowerCase() !== 'selector' || isRunning('proxy-groups-select') || isRunning('proxy-groups-refresh')" @click="requestUseFastest(group)">{{ t("使用最快") }}</Button>
-        </div>
-        </details>
       </details>
       <Button v-if="filteredGroups.length > visibleGroups.length" variant="ghost" @click="extraGroupLimit += 8">
         {{ t("显示更多组（还有 {count} 组）", { count: filteredGroups.length - visibleGroups.length }) }}
@@ -269,22 +285,29 @@ onBeforeUnmount(() => {
       <Button v-if="groupQuery.trim()" class="mt-3" variant="outline" @click="groupQuery = ''">{{ t("清除搜索") }}</Button>
     </div>
     <p v-else-if="isRunning('proxy-groups-refresh')" class="py-4 text-sm text-[var(--mn-ink-muted)]" role="status">{{ t("正在读取代理组…") }}</p>
-    <div v-else-if="rawOutput" class="grid gap-2" role="status">
-      <p class="text-sm text-[var(--mn-warning)]">{{ t("未能读取代理组，请刷新重试。") }}</p>
-      <pre class="max-h-48 overflow-auto rounded-md bg-[var(--mn-carrier-deep)] p-3 text-xs leading-6 text-[var(--mn-ink-soft)] whitespace-pre-wrap">{{ rawOutput }}</pre>
+    <p v-else-if="!initialRead" class="text-sm text-[var(--mn-warning)]" role="status">
+      {{ t("未能读取代理组，请刷新重试。") }}
+    </p>
+    <div v-if="visibleGroups.length" class="flex flex-wrap items-center justify-between gap-2">
+      <Button size="sm" variant="ghost" @click="copyReport">
+        <Copy :size="15" />{{ copied ? t("已复制") : t("复制代理组报告") }}
+      </Button>
+      <p v-if="filteredGroups.length > 1" class="group-tally" role="status">
+        {{ t("{visible} / {total} 组", { visible: visibleGroups.length, total: filteredGroups.length }) }}
+      </p>
     </div>
-    <Button v-if="visibleGroups.length" class="justify-self-start" size="sm" variant="ghost" @click="copyReport">
-      <Copy :size="15" />{{ copied ? t("已复制") : t("复制代理组报告") }}
-    </Button>
     </Card>
   </div>
 </template>
 
 <style scoped>
+/* Leave room for the focus ring inside the deferred region's paint containment. */
+.mn-deferred-region { padding: 4px; margin: -4px; min-width: 0; }
 .proxy-groups-surface { gap: 12px; padding: 0; }
 .proxy-groups-surface[aria-busy="true"] { min-height: 68vh; align-content: start; }
 .proxy-groups-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.group-count { margin-inline-start: 8px; font-size: .8125rem; color: var(--mn-ink-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.group-count, .group-tally { font-size: .8125rem; color: var(--mn-ink-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.group-count { margin-inline-start: 8px; }
 .proxy-groups-toolbar > button { min-height: 48px; min-width: 48px; padding: 0; }
 .proxy-group:first-child { border-top: 0; }
 .proxy-group-heading {
@@ -298,19 +321,32 @@ onBeforeUnmount(() => {
   list-style: none;
   overflow-wrap: anywhere;
 }
-.proxy-group-heading::-webkit-details-marker { display: none; }
+.proxy-group-heading::-webkit-details-marker, .proxy-measure > summary::-webkit-details-marker { display: none; }
 .proxy-group-heading > span { grid-column: 1; }
 .proxy-group-heading > svg { color: var(--mn-ink-muted); }
-.proxy-group[open] > summary > svg { transform: rotate(180deg); }
+.proxy-group[open] > summary > svg, .proxy-measure[open] > summary > svg:last-child { transform: rotate(180deg); }
 .proxy-group[open] > summary .current-in-list { display: none; }
+.proxy-measure > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--mn-ink-muted);
+  cursor: pointer;
+  list-style: none;
+  font-size: .875rem;
+}
+.proxy-group-tools > p { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .proxy-node-list { column-gap: 16px; }
 .proxy-node {
   position: relative;
   display: grid;
-  align-content: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
   min-width: 0;
   min-height: 52px;
-  padding: 12px 36px 12px 2px;
+  padding: 12px 42px 12px 12px;
   border: 0;
   border-radius: 10px;
   color: var(--mn-ink-soft);
@@ -319,15 +355,20 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .proxy-node-name { font-size: .9375rem; line-height: 1.55; }
-.proxy-node[aria-pressed="true"] { color: var(--mn-ink); font-weight: 650; }
+.proxy-node-delay { font-size: .8125rem; font-variant-numeric: tabular-nums; color: var(--mn-ink-muted); }
+.proxy-node[aria-pressed="true"] { color: var(--mn-ink); font-weight: 650; background: var(--mn-surface-sunken); }
 .proxy-node[aria-pressed="true"] > span { color: inherit; }
-.node-mark { position: absolute; inset-inline-end: 4px; align-self: center; color: var(--mn-signal); stroke-width: 2.5; }
+.node-mark { position: absolute; inset-inline-end: 12px; align-self: center; color: var(--mn-signal); stroke-width: 2.5; }
+.selection-leave-active { display: none; }
 .proxy-node:disabled { cursor: default; }
-.proxy-node[aria-busy="true"] { cursor: wait; color: var(--mn-primary-strong); }
-.proxy-group-heading:focus-visible, .proxy-node:focus-visible { outline: 2px solid var(--mn-focus); outline-offset: 2px; }
+.proxy-node[aria-busy="true"], .proxy-node:active:not(:disabled) { cursor: wait; background: var(--mn-accent-soft); color: var(--mn-primary-strong); }
+.proxy-group-heading:focus-visible, .proxy-measure > summary:focus-visible, .proxy-node:focus-visible { outline: 2px solid var(--mn-focus); outline-offset: 2px; }
 @media (hover: hover) { .proxy-node:hover:not(:disabled) { background: var(--mn-surface-sunken); } }
 @media (prefers-reduced-motion: no-preference) {
-  .proxy-group-heading > svg { transition: transform 160ms ease-out; }
+  .proxy-group-heading > svg, .proxy-measure > summary > svg:last-child { transition: transform 160ms ease-out; }
+  .proxy-node { transition: background-color 140ms ease-out; }
+  .proxy-node-delay { animation: reading-in 160ms var(--mn-motion-spring); }
+  @keyframes reading-in { from { opacity: 0; transform: translateY(3px); } }
   .choice-move { transition: transform 220ms var(--mn-motion-spring); }
   .selection-enter-active { transition: transform 180ms var(--mn-motion-spring), opacity 120ms ease-out; }
   .selection-enter-from { transform: translateX(-5px); opacity: 0; }

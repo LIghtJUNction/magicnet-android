@@ -30,10 +30,11 @@ test("a failed first read protects existing subscriptions and keeps every draft 
   const retry = page.getByRole("button", { name: "重新读取订阅状态", exact: true });
   await expect(retry).toBeEnabled();
   const editor = page.getByRole("textbox", { name: "订阅链接，每行一个", exact: true });
+  await expect(page.getByRole("button", { name: "粘贴链接", exact: true })).toBeEnabled();
   await editor.fill("https://draft.example/sub");
   await expect(page.getByRole("button", { name: "保存并应用", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "导入文件", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "粘贴链接", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "追加链接", exact: true })).toBeEnabled();
 
   await page.getByText("订阅设置", { exact: true }).click();
   const userAgent = page.getByLabel("自定义值", { exact: true });

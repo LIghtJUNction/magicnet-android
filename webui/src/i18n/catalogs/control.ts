@@ -1,4 +1,6 @@
 export default {
+  "测速匹配项": ["Test matches", "Проверить найденные"],
+  "仅测试前 16 个匹配节点。": ["Tests only the first 16 matching nodes.", "Проверяются только первые 16 найденных узлов."],
   "连接需要处理": ["Connection needs attention", "Подключение требует внимания"],
   "网络已连接": ["Connected", "Сеть подключена"],
   "服务仍在运行。打开 Zashboard 切换节点，或检查网络定位原因。": ["The service is running. Switch nodes in Zashboard or check the connection to find the cause.", "Сервис работает. Смените узел в Zashboard или проверьте подключение, чтобы найти причину."],
@@ -81,7 +83,7 @@ export default {
   "进程存在": ["Process present", "Процесс существует"],
   "已就绪": ["Ready", "Готов"],
   "未就绪": ["Not ready", "Не готов"],
-  "在模块管理器中打开，连接设备后管理代理服务。": ["Open in your module manager to manage the proxy service on your device.", "Откройте в менеджере модулей для управления прокси на устройстве."],
+  "请在模块管理器中打开 MagicNet。": ["Open MagicNet in your module manager.", "Откройте MagicNet в менеджере модулей."],
   "服务已就绪。实际联网情况可在诊断中确认。": ["The service is ready. Verify actual connectivity in Diagnostics.", "Сервис готов. Проверьте доступ к сети в диагностике."],
   "启动前确认订阅已配置；现有配置和节点会保留。": ["Check your subscription before starting. Existing settings and nodes are kept.", "Проверьте подписку перед запуском. Текущие настройки и узлы сохранятся."],
   "先确认服务状态，再继续操作。刷新不会重启服务。": ["Check service status before proceeding. Refreshing does not restart the service.", "Проверьте состояние сервиса перед продолжением. Обновление не перезапускает сервис."],

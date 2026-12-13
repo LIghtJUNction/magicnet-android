@@ -40,6 +40,7 @@ import type { PaletteItem } from "@/components/CommandPalette.vue";
 import { isPaletteShortcut } from "@/components/commandPalette";
 import Button from "@/components/ui/Button.vue";
 import StatusDot from "@/components/ui/StatusDot.vue";
+import { pendingServiceLabel } from "@/components/pages/controlRuntimeInsight";
 import { connectionPresentation } from "@/lib/servicePresentation";
 import { useMagicNet } from "@/composables/useMagicNet";
 import { setPendingSubscriptionDraft } from "@/components/pages/subscriptionDraft";
@@ -110,7 +111,7 @@ const tabs: readonly TabDefinition[] = [
   { key: "webui", label: "管理面板", workspace: "configure", icon: PanelsTopLeft, hint: "节点面板与 API", keywords: ["zashboard", "dashboard", "api"] },
   { key: "health", label: "健康检查", workspace: "diagnose", icon: HeartPulse, hint: "诊断、日志与支持包", keywords: ["health", "doctor", "logs"] },
   { key: "terminal", label: "终端", workspace: "diagnose", icon: SquareTerminal, hint: "运行 MagicNet 命令", keywords: ["terminal", "cli", "shell"] },
-  { key: "tools", label: "工具", workspace: "diagnose", icon: Wrench, hint: "DNS、MCP、WARP 与抓包", keywords: ["tools", "dns", "mcp", "warp"] },
+  { key: "tools", label: "工具", workspace: "diagnose", icon: Wrench, hint: "DNS、MCP、WARP 与配置迁移", keywords: ["tools", "dns", "mcp", "warp"] },
   { key: "output", label: "最近输出", workspace: "diagnose", icon: Activity, hint: "最近命令与后台任务", keywords: ["output", "log"] },
 ];
 
@@ -167,6 +168,12 @@ function writeTabToLocation(tab: TabKey, replace = false): void {
 }
 
 const activeTab = ref<TabKey>(readTabFromLocation() ?? "control");
+function dockLabel(item: TabDefinition): string {
+  if (item.key === "proxies") return t("节点");
+  if (item.key === "subs" && locale.value === "en") return "Subs";
+  if (item.key === "apps" && locale.value === "ru") return "Прил.";
+  return t(item.label);
+}
 const dockIndex = computed(() => {
   const index = primaryKeys.indexOf(activeTab.value);
   return index < 0 ? primaryKeys.length : index;
@@ -223,15 +230,18 @@ watch(() => state.task, (task) => {
   if (task) showCompletion.value = task !== t("切换代理节点") && task !== t("读取代理组");
 });
 const statusMessage = computed(() => {
+  if (pendingService.value && !state.task) return "";
   if (state.task) return t("正在执行：{task}", { task: t(state.task) });
   if (state.phase === "done" && !showCompletion.value && !state.backgroundTask.log) return "";
   return t(state.notice);
 });
 const serviceStatus = computed(() => connectionPresentation(state.runtime, state.hasKsu, state.connectivity));
-const runtimeStateLabel = computed(() => serviceStatus.value.label);
-const routeStackState = computed(() => serviceStatus.value.routeState);
+const pendingService = computed(() => pendingServiceLabel(state.backgroundTask));
+const runtimeStateLabel = computed(() => pendingService.value || serviceStatus.value.label);
+const routeStackState = computed(() => pendingService.value ? "pending" : serviceStatus.value.routeState);
 // Node changes already announce pending selection in the affected row. Keep the list still.
-const showRuntimeBrief = computed(() => state.hasKsu && (
+// The overview already owns the pending service label and output action.
+const showRuntimeBrief = computed(() => state.hasKsu && !(activeTab.value === "control" && pendingService.value) && (
   state.backgroundTask.status === "running" ||
   (activeTab.value !== "proxies" && Boolean(state.task)) ||
   (activeTab.value !== "control" && (routeStackState.value === "attention" || state.phase === "error"))
@@ -241,7 +251,7 @@ const transparentRouteData = computed(() => {
   if (state.runtime.transparentMode === "ebpf") return state.runtime.transparentEffectiveMode;
   return "unknown";
 });
-const statusDotTone = computed(() => serviceStatus.value.tone);
+const statusDotTone = computed(() => pendingService.value ? "unknown" : serviceStatus.value.tone);
 const transparentModeShort = computed(() =>
   state.runtime.transparentMode === "unknown" ? t("模式未知")
     : state.runtime.transparentMode === "ebpf" ? "eBPF" : "TUN",
@@ -332,8 +342,9 @@ async function setTab(tab: TabKey, options: { updateLocation?: boolean } = {}): 
     if (request !== navigationId) return;
     // Cached long pages retain their height. Start explicit navigation at the
     // heading; browser history can still restore its own scroll position.
-    if (changed && options.updateLocation !== false) {
-      window.scrollTo({ top: 0, behavior: "instant" });
+    if (options.updateLocation !== false && (changed || window.scrollY > 0)) {
+      const smooth = !changed && matchMedia("(prefers-reduced-motion: no-preference)").matches;
+      window.scrollTo({ top: 0, behavior: smooth ? "smooth" : "instant" });
     }
     if (changed) {
       pageAnimation?.cancel();
@@ -639,7 +650,7 @@ onUnmounted(() => {
           :aria-expanded="showPalette"
           @click="openPalette"
         >
-          <Search :size="17" aria-hidden="true" />
+          <Search :size="19" aria-hidden="true" />
           <span>{{ t("跳转到…") }}</span>
           <kbd aria-hidden="true">/</kbd>
         </button>
@@ -651,9 +662,9 @@ onUnmounted(() => {
           :title="t('外观：{theme}（亮色 → 暗色 → 跟随系统）', { theme: themeLabel })"
           @click="cycleTheme"
         >
-          <Sun v-if="themePreference === 'light'" :size="17" aria-hidden="true" />
-          <Moon v-else-if="themePreference === 'dark'" :size="17" aria-hidden="true" />
-          <Monitor v-else :size="17" aria-hidden="true" />
+          <Sun v-if="themePreference === 'light'" :size="19" aria-hidden="true" />
+          <Moon v-else-if="themePreference === 'dark'" :size="19" aria-hidden="true" />
+          <Monitor v-else :size="19" aria-hidden="true" />
         </Button>
         <Button
           class="mn-refresh-action"
@@ -675,7 +686,7 @@ onUnmounted(() => {
           :aria-expanded="showUtilityMenu"
           @click="openUtilityMenu"
         >
-          <Settings :size="18" aria-hidden="true" />
+          <Settings :size="19" aria-hidden="true" />
         </Button>
       </div>
     </header>
@@ -794,14 +805,17 @@ onUnmounted(() => {
         v-for="item in primaryTabs"
         :key="item.key"
         :data-tab="item.key"
+        :aria-label="t(item.key === 'proxies' ? '节点' : item.label)"
         :class="activeTab === item.key ? 'mn-nav-active' : 'mn-nav-idle'"
         type="button"
         :aria-current="activeTab === item.key ? 'page' : undefined"
         @pointerdown="prefetchTab(item.key)" @click="setTab(item.key)"
       >
-        <span>{{ t(item.key === 'proxies' ? '节点' : item.label) }}</span>
+        <component :is="item.icon" :size="21" :stroke-width="1.75" aria-hidden="true" />
+        <span>{{ dockLabel(item) }}</span>
       </button>
       <button type="button" :class="!primaryKeys.includes(activeTab) ? 'mn-nav-active' : 'mn-nav-idle'" :aria-label="t('更多功能')" :aria-current="!primaryKeys.includes(activeTab) ? 'page' : undefined" aria-haspopup="dialog" :aria-expanded="showMobilePages" @click="openMobilePages">
+        <MoreHorizontal :size="21" :stroke-width="1.75" aria-hidden="true" />
         <span>{{ t('更多') }}</span>
       </button>
     </nav>

@@ -18,6 +18,10 @@ magicnet_singbox_run_proxylink() (
             fi
             ;;
     esac
+    if command -v timeout >/dev/null 2>&1; then
+        timeout -k 1 "$_proxylink_timeout" "$@"
+        return $?
+    fi
     "$@" &
     _proxylink_pid=$!
     _proxylink_wait=0
@@ -52,6 +56,24 @@ magicnet_singbox_proxylink_source_is_singbox_json() (
         "$_proxylink_detect_source_file" >/dev/null 2>&1
 )
 
+# Convert legacy whole-authority SS links to SIP002 in one pass. Preserve
+# every other line and leave ambiguous or non-UTF8 payloads untouched.
+magicnet_singbox_normalize_legacy_ss() (
+    umask 077
+    jq -Rr 'if test("^ss://[A-Za-z0-9+/_=-]+(#.*)?$") then
+      . as $line | try (
+        capture("^ss://(?<body>[^#]+)(?<tag>#.*)?$") as $link
+        | ($link.body | gsub("-";"+") | gsub("_";"/") | sub("=+$";"")) as $raw
+        | ($raw | @base64d) as $addr
+        | if ($addr | @base64 | sub("=+$";"")) == $raw and
+            ($addr | test("^[a-zA-Z0-9_-]+:[^[:cntrl:]]+@[A-Za-z0-9.-]+:[0-9]{1,5}$"))
+          then ($addr | capture("^(?<auth>.+)@(?<host>[^@]+)$"))
+            | "ss://" + (.auth | @base64 | gsub("\\+";"-") | gsub("/";"_") | sub("=+$";"")) + "@" + .host + ($link.tag // "")
+          else $line end
+      ) catch $line
+    else . end' "$1" >"$2"
+)
+
 magicnet_singbox_run_proxylink_source() {
     _proxylink_source_bin="$1"
     _proxylink_source_file="$2"
@@ -78,6 +100,10 @@ magicnet_singbox_run_proxylink_source() {
     else
         # shellcheck disable=SC2034,SC2209 # consumed by update.sh status metadata
         MAGICNET_SUB_CONVERTER_FORMAT="file"
+        if grep -q '^ss://[^@?#]*' "$_proxylink_source_for" &&
+            magicnet_singbox_normalize_legacy_ss "$_proxylink_source_for" "$_proxylink_decoded_file.ss"; then
+            _proxylink_source_for="$_proxylink_decoded_file.ss"
+        fi
         if magicnet_singbox_run_proxylink "$_proxylink_source_bin" -file "$_proxylink_source_for" \
             -format singbox -o "$_proxylink_output_file"; then
             _proxylink_source_rc=0
@@ -85,7 +111,7 @@ magicnet_singbox_run_proxylink_source() {
             _proxylink_source_rc=$?
         fi
     fi
-    rm -f "$_proxylink_decoded_file" 2>/dev/null || true
+    rm -f "$_proxylink_decoded_file" "$_proxylink_decoded_file.ss" 2>/dev/null || true
     unset _proxylink_source_bin _proxylink_source_file _proxylink_output_file
     unset _proxylink_source_for _proxylink_decoded_file
     return "$_proxylink_source_rc"
@@ -95,6 +121,7 @@ magicnet_singbox_build_outbounds_with_proxylink() {
     _sources_file="$1"
     _out_file="$2"
     _expected_count="${3:-0}"
+    _single_native_dir=${4:-}
     _proxylink=$(magicnet_singbox_proxylink_bin) || return 1
     _tmp_config="${_out_file}.proxylink-config.json"
     _tmp_outbounds="${_out_file}.proxylink-outbounds.json"
@@ -115,13 +142,21 @@ magicnet_singbox_build_outbounds_with_proxylink() {
         # A direct-only/unsupported source must not disappear behind another
         # provider's valid nodes. Keep the active configuration on any failure.
         "$_proxylink_jq" '.outbounds' "$_tmp_config" >"${_tmp_config}.nodes" || return 1
-        _source_expected_count=$(magicnet_singbox_count_source_native_nodes "$_source_file" "$_tmp_config") || return 1
         # Compare this source before name filters and cross-source merging.
         # Another provider's extra nodes cannot compensate for its losses.
         # Reject invalid generated proxy rows before filtering, even when a
         # native-parser limitation makes the semantic lower bound too small.
         _source_valid_count=$(magicnet_singbox_count_valid_outbounds_nodes "${_tmp_config}.nodes" true true) || return 1
         [ "${_source_valid_count:-0}" -gt 0 ] || return 1
+        if [ -n "$_single_native_dir" ]; then
+            if [ "$_source_valid_count" -lt "$_expected_count" ]; then
+                # Duplicates and unsupported rows need the exact native count.
+                _expected_count=$(magicnet_singbox_count_native_nodes "$_single_native_dir" true) || return 1
+            fi
+            _source_expected_count=$_expected_count
+        else
+            _source_expected_count=$(magicnet_singbox_count_source_native_nodes "$_source_file" "$_tmp_config") || return 1
+        fi
         [ "$_source_expected_count" = unknown ] ||
             [ "$_source_valid_count" -ge "$_source_expected_count" ] || return 1
         "$_proxylink_jq" -s '.[0] + .[1].outbounds' "$_tmp_outbounds" "$_tmp_config" >"${_tmp_outbounds}.next" || return 1

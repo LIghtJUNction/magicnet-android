@@ -1,4 +1,9 @@
 export default {
+  "筛选应用": ["Filter apps", "Фильтр приложений"],
+  "全部应用": ["All apps", "Все приложения"],
+  "已选应用": ["Selected apps", "Выбранные приложения"],
+  "未列入名单": ["Unlisted", "Вне списков"],
+  "{count} 个未显示": ["{count} hidden", "Скрыто: {count}"],
   "已显示 {visible} / {total} 个应用": ["Showing {visible} of {total} apps", "Показано приложений: {visible} из {total}"],
   "显示更多应用（还有 {count} 个）": ["Show more apps ({count} remaining)", "Показать ещё приложения (осталось {count})"],
   "选择代理、直连或自动测速": ["Choose a proxy, direct connection or automatic selection", "Выберите прокси, прямое подключение или автоматический выбор"],
@@ -77,7 +82,7 @@ export default {
   "仅接管名单中的应用。": ["Capture only apps in the lists.", "Перехватывать только приложения из списков."],
   "接管全部应用，绕过名单除外。": ["Capture all apps except the bypass list.", "Перехватывать все приложения, кроме списка обхода."],
   "同一 Android UID 的应用会一起生效。": ["Apps sharing an Android UID are affected together.", "Изменения затрагивают все приложения с одним Android UID."],
-  "搜索已安装应用包名": ["Search installed app package names", "Поиск по именам пакетов установленных приложений"],
+  "搜索已安装应用包名": ["App or package name", "Приложение или пакет"],
   "重新读取": ["Reload", "Загрузить заново"],
   "取消可见项": ["Deselect visible", "Снять выбор видимых"],
   "选择可见项": ["Select visible", "Выбрать видимые"],

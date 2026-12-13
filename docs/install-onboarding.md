@@ -4,12 +4,14 @@ The installer sources `lib/magicnet/install_onboarding.sh` **after** restoring
 old configuration, installing the new template and applying permissions. It no
 longer opens the README on every install.
 
-On a booted Android device, both fresh installs and upgrades open a temporary loopback
-page opens through kamfw's `import launcher` / `launch url` dispatcher. The
+By default, fresh installs and upgrades finish without launching or waiting for
+an Android activity. Configure subscriptions in the module WebUI after installation;
+upgrades keep existing subscription data. Explicitly opting into interactive setup
+on a booted Android device opens a temporary loopback page through kamfw's
+`import launcher` / `launch browser` dispatcher. The
 Android call uses `ACTION_VIEW`, `CATEGORY_BROWSABLE` and `--user current`, not a
 browser package. Android chooses the configured browser; without a default it
-may show its chooser. A blocked launch leaves the complete local URL in the
-installer output. A clickable notification is best-effort, not required.
+may show its chooser. A blocked launch skips the optional setup. A clickable notification is best-effort, not required.
 
 The page has Chinese, English, Russian, Japanese and Korean strings, a language
 selector, automatic light/dark themes and reduced-motion support. It uses only
@@ -58,7 +60,9 @@ does not overwrite the previous configuration's live rule files.
 - Recovery, an unbooted Android system, disabled sing-box, noninteractive mode,
   missing BusyBox applets or failed HTTP/CGI self-checks skip this optional step.
 
-`MAGICNET_INSTALL_ONBOARDING=0` disables the prompt.
+`MAGICNET_INSTALL_ONBOARDING=1` or `MAGICNET_SETUP=force` explicitly enables
+interactive setup. The default is no prompt. `MAGICNET_INSTALL_ONBOARDING=0`
+disables the prompt even when forced.
 `MAGICNET_NONINTERACTIVE=1` also disables it, without relying on a TTY test.
 `MAGICNET_SETUP_TIMEOUT` accepts 5–1800 seconds, default 180.
 `MAGICNET_SETUP_BUSYBOX` optionally selects an existing compatible BusyBox.

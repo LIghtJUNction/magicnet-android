@@ -24,6 +24,10 @@ const pendingAppAction = ref<PendingAppAction | null>(null);
 const appReportCopied = ref(false);
 const safeReportCopied = ref(false);
 const selectedPackages = ref<string[]>([]);
+const selectedNames = computed(() => new Set(selectedPackages.value));
+const packageFilter = ref<"all" | "selected" | "unlisted" | AppTarget>("all");
+const catalogList = ref<HTMLElement | null>(null);
+const catalogReadFailed = ref(false);
 const expandedPackage = ref("");
 const assignedPolicies = computed(() => {
   const labels = new Map<string, string>();
@@ -44,6 +48,7 @@ type PendingAppAction = {
   key: string;
   command: string;
   message: string;
+  packages?: string[];
   plan: AppPolicyChangePlan;
   run: () => Promise<void>;
 };
@@ -58,21 +63,34 @@ const installedNames = computed(() => new Set(state.packages.map((item) => item.
 
 const matchingPackages = computed(() => {
   const query = state.packageQuery.trim().toLowerCase();
+  const filter = packageFilter.value;
+  const include = filter === "all" || filter === "unlisted" ? null
+    : filter === "selected" ? selectedNames.value
+    : new Set(state.appPolicy[filter]);
   return state.packages.filter((item) => {
+    if (include && !include.has(item.packageName)) return false;
+    if (filter === "unlisted" && assignedPolicies.value.has(item.packageName)) return false;
     if (!query) return true;
     return item.packageName.toLowerCase().includes(query) || item.appLabel.toLowerCase().includes(query);
   });
 });
 const filteredPackages = computed(() => matchingPackages.value.slice(0, packageLimit.value));
 const visiblePackageNames = computed(() => filteredPackages.value.map((app) => app.packageName));
+const selectedVisibleCount = computed(() => visiblePackageNames.value.filter((pkg) => selectedNames.value.has(pkg)).length);
+const hiddenSelectionCount = computed(() => selectedNames.value.size - selectedVisibleCount.value);
 const allVisibleSelected = computed(() => (
   visiblePackageNames.value.length > 0
-  && visiblePackageNames.value.every((pkg) => selectedPackages.value.includes(pkg))
+  && selectedVisibleCount.value === visiblePackageNames.value.length
 ));
 
-watch([() => state.packageQuery, () => state.appPolicy.mode], () => {
+watch([() => state.packageQuery, () => state.appPolicy.mode, packageFilter], () => {
   expandedPackage.value = "";
   packageLimit.value = 40;
+  if (catalogList.value) catalogList.value.scrollTop = 0;
+});
+
+watch(() => selectedPackages.value.length, (count) => {
+  if (!count && packageFilter.value === "selected") packageFilter.value = "all";
 });
 
 const availableRecommendedBypass = computed(() => {
@@ -145,7 +163,7 @@ function addApp(target: AppTarget): void {
 }
 
 function togglePackageSelection(pkg: string): void {
-  selectedPackages.value = selectedPackages.value.includes(pkg)
+  selectedPackages.value = selectedNames.value.has(pkg)
     ? selectedPackages.value.filter((item) => item !== pkg)
     : [...selectedPackages.value, pkg];
 }
@@ -198,6 +216,7 @@ function requestBatchAdd(target: AppTarget): void {
   pendingAppAction.value = {
     key: `batch-${target}`,
     command: `app add-many ${target} (${packages.length} packages)`,
+    packages,
     message: t('确认把已选的 {count} 个应用批量归类到 {target}？只会执行一次策略写入和核心重启。', { count: packages.length, target: target }),
     plan: actionPlan({ type: "add", target, packages }),
     run: () => applyBatchAdd(packages, target),
@@ -352,8 +371,10 @@ function requestSetMode(mode: "blacklist" | "whitelist"): void {
   };
 }
 
-async function searchPackages(): Promise<void> {
-  await withAction("search-packages", () => refreshPackages());
+async function searchPackages(quiet = false): Promise<void> {
+  await withAction("search-packages", async () => {
+    catalogReadFailed.value = !(await refreshPackages(quiet));
+  });
 }
 
 async function copyAppPolicyReport(): Promise<void> {
@@ -461,7 +482,7 @@ onMounted(() => {
       text.split(/\r?\n/).map((item) => item.trim()).filter(isValidPackageName)
     ));
   });
-  if (!state.packages.length) void refreshPackages(true);
+  if (!state.packages.length) void searchPackages(true);
 });
 </script>
 
@@ -507,6 +528,12 @@ onMounted(() => {
               @confirm="confirmAppAction"
             >
               <p id="app-policy-confirm-title" class="sr-only">{{ pendingAppAction.message }}</p>
+              <details v-if="pendingAppAction.packages" class="mn-disclosure apps-selected-review">
+                <summary>{{ t('已选应用') }}<span>{{ pendingAppAction.packages.length }}</span></summary>
+                <ul tabindex="0" class="text-sm text-[var(--mn-ink-muted)]">
+                  <li v-for="pkg in pendingAppAction.packages" :key="pkg">{{ pkg }}</li>
+                </ul>
+              </details>
               <div class="mt-3 flex flex-wrap gap-2">
                 <InsightChip
                   v-for="item in pendingAppAction.plan.items"
@@ -624,20 +651,34 @@ onMounted(() => {
 
     <section class="apps-catalog-workspace">
       <Card class="apps-catalog-surface grid gap-3">
-        <SearchField v-model="state.packageQuery" :placeholder="t('搜索已安装应用包名')" @keyup.enter="searchPackages" />
+        <SearchField v-model="state.packageQuery" :placeholder="t('搜索已安装应用包名')" @keyup.enter="searchPackages()" />
         <div class="apps-search-controls">
-          <p class="apps-catalog-count text-xs text-[var(--mn-ink-muted)]" role="status">{{ t('已显示 {visible} / {total} 个应用', { visible: filteredPackages.length, total: matchingPackages.length }) }}</p>
-          <Button variant="ghost" :loading="isRunning('search-packages')" @click="searchPackages">
-            <RefreshCw :size="16" aria-hidden="true" />{{ t('刷新应用') }}
+          <div class="apps-filter-summary">
+            <select v-model="packageFilter" :aria-label="t('筛选应用')" :class="{ 'has-filter': packageFilter !== 'all' }">
+              <option value="all">{{ t('全部应用') }}</option>
+              <option value="proxy">{{ t('代理') }}</option>
+              <option value="direct">{{ t('直连') }}</option>
+              <option value="bypass">{{ t('绕过') }}</option>
+              <option value="unlisted">{{ t('未列入名单') }}</option>
+              <option value="selected" :disabled="!selectedPackages.length">{{ t('已选应用') }}</option>
+            </select>
+            <p class="apps-catalog-count text-xs text-[var(--mn-ink-muted)]" role="status">
+              <template v-if="isRunning('search-packages')">{{ t('读取中') }}</template>
+              <template v-else-if="catalogReadFailed && !state.packages.length">{{ state.hasKsu ? t('读取失败') : t('暂不可用') }}</template>
+              <template v-else>{{ t('已显示 {visible} / {total} 个应用', { visible: filteredPackages.length, total: matchingPackages.length }) }}</template>
+            </p>
+          </div>
+          <Button variant="ghost" size="icon" :aria-label="t('刷新应用')" :title="t('刷新应用')" :loading="isRunning('search-packages')" @click="searchPackages()">
+            <RefreshCw :size="17" aria-hidden="true" />
           </Button>
         </div>
-        <div class="apps-catalog-list grid gap-2 sm:max-h-[32rem] sm:overflow-auto">
+        <div ref="catalogList" class="apps-catalog-list grid gap-2 sm:max-h-[32rem] sm:overflow-auto">
           <div v-for="app in filteredPackages" :key="app.packageName" class="apps-catalog-row">
             <label class="apps-catalog-label flex min-h-12 min-w-0 cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
-                class="size-4 shrink-0 accent-[var(--mn-cactus)]"
-                :checked="selectedPackages.includes(app.packageName)"
+                class="size-5 shrink-0 accent-[var(--mn-accent)]"
+                :checked="selectedNames.has(app.packageName)"
                 :aria-label="t('选择 {value}', { value: app.packageName })"
                 @change="togglePackageSelection(app.packageName)"
               >
@@ -659,7 +700,13 @@ onMounted(() => {
               <Button class="apps-classify-action" size="sm" variant="outline" :loading="isRunning(`pick-bypass-${app.packageName}`)" @click="requestAddPackage(app.packageName, 'bypass', `pick-bypass-${app.packageName}`)">{{ t('绕过') }}</Button>
             </div>
           </div>
-          <em v-if="!filteredPackages.length" class="mn-empty">{{ state.packageQuery.trim() ? t('没有匹配的应用。') : t('暂无应用，点“刷新应用”读取。') }}</em>
+          <div v-if="!filteredPackages.length && (state.packages.length || (!catalogReadFailed && !isRunning('search-packages')))" class="mn-empty">
+            <template v-if="state.packageQuery.trim() || packageFilter !== 'all'">
+              <p>{{ t('没有匹配的应用。') }}</p>
+              <Button variant="ghost" @click="state.packageQuery = ''; packageFilter = 'all'">{{ t('清除过滤') }}</Button>
+            </template>
+            <template v-else>{{ t('暂无应用，点“刷新应用”读取。') }}</template>
+          </div>
         </div>
         <Button v-if="filteredPackages.length < matchingPackages.length" variant="ghost" class="w-full" @click="packageLimit += 40">
           {{ t('显示更多应用（还有 {count} 个）', { count: matchingPackages.length - filteredPackages.length }) }}
@@ -669,7 +716,10 @@ onMounted(() => {
         <Button variant="ghost" size="sm" :disabled="!visiblePackageNames.length" @click="selectVisiblePackages">
           <CheckCheck :size="15" />{{ allVisibleSelected ? t('取消可见项') : t('选择可见项') }}
         </Button>
-        <span class="mr-auto text-xs text-[var(--mn-ink-muted)]">{{ t('已选 {count} 个', { count: selectedPackages.length }) }}</span>
+        <span role="status" class="apps-selection-count mr-auto text-xs">
+          <span>{{ t('已选 {count} 个', { count: selectedPackages.length }) }}</span>
+          <span v-if="hiddenSelectionCount > 0">{{ t('{count} 个未显示', { count: hiddenSelectionCount }) }}</span>
+        </span>
         <Button size="icon" variant="ghost" :aria-label="t('清除已选应用')" :title="t('清除已选应用')" @click="selectedPackages = []"><X :size="15" /></Button>
         <div class="apps-batch-targets flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" :loading="isRunning('batch-proxy')" @click="requestBatchAdd('proxy')">{{ t('代理') }}</Button>
@@ -770,8 +820,37 @@ onMounted(() => {
 @media (forced-colors: active) {
   .apps-policy-surface button[aria-pressed="true"] { outline: 2px solid Highlight; }
 }
-.apps-search-controls { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
-.apps-search-controls > button { min-height: 44px; padding-inline: 8px; }
+.apps-search-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  gap: 8px;
+  align-items: start;
+}
+.apps-filter-summary {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  align-items: center;
+}
+.apps-search-controls select {
+  field-sizing: content;
+  min-width: 48px;
+  max-width: 100%;
+  min-height: 48px;
+  cursor: pointer;
+  color: var(--mn-ink);
+  background: transparent;
+  font-size: 1rem;
+  font-weight: 500;
+}
+.apps-search-controls select.has-filter { color: var(--mn-accent); }
+.apps-search-controls option { color: var(--mn-ink); background: var(--mn-surface-raised); }
+.apps-catalog-count { margin: 0; font-variant-numeric: tabular-nums; }
+.apps-selection-count { display: grid; gap: 2px; font-variant-numeric: tabular-nums; }
+.apps-selection-count > span + span { color: var(--mn-accent); }
+.apps-selected-review { margin-top: 8px; }
+.apps-selected-review ul { max-height: 24vh; max-height: 24dvh; overflow: auto; overflow-wrap: anywhere; }
+.apps-selected-review li { padding-block: 4px; }
 .apps-batch-actions {
   position: sticky;
   bottom: calc(72px + env(safe-area-inset-bottom));
@@ -806,12 +885,40 @@ onMounted(() => {
   align-items: center;
   gap: 12px;
   padding-block: 10px;
-  border-bottom: 1px solid var(--mn-border);
+}
+.apps-catalog-row + .apps-catalog-row { border-top: 1px solid var(--mn-border); }
+.apps-catalog-label input:checked + span { color: var(--mn-ink); font-weight: 650; }
+@media (forced-colors: none) {
+  .apps-catalog-label input {
+    appearance: none;
+    display: grid;
+    place-items: center;
+    border: 1.5px solid var(--mn-ink-muted);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .apps-catalog-label input:checked {
+    background: var(--mn-accent);
+    border-color: var(--mn-accent);
+  }
+  .apps-catalog-label input::after {
+    content: "";
+    width: 6px;
+    height: 11px;
+    margin-top: -2px;
+    border: solid var(--mn-ivory);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg) scale(0);
+  }
+  .apps-catalog-label input:checked::after { transform: rotate(45deg) scale(1); }
 }
 .apps-policy-choice { justify-content: flex-end; padding-inline-end: 4px; }
 .apps-policy-choice svg, .apps-mode > summary svg { flex: none; }
 .apps-targets { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 @media (prefers-reduced-motion: no-preference) {
+  .apps-catalog-label input { transition: background-color 120ms ease-out, border-color 120ms ease-out; }
+  .apps-catalog-label input::after { transition: transform 175ms var(--mn-motion-spring); }
+  .apps-search-controls select { transition: color 150ms ease-out; }
   .apps-mode > summary svg, .apps-policy-choice svg { transition: transform 160ms ease-out; }
   .apps-targets { animation: reveal-choices 160ms ease-out; }
   .apps-batch-actions { animation: reveal-batch 205ms var(--mn-motion-spring); }
@@ -850,13 +957,15 @@ onMounted(() => {
   .apps-policy-list[open] > summary { min-height: 52px; flex-direction: row; align-items: center; justify-content: space-between; }
   .apps-policy-list-body { padding: 0 0 16px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
   .apps-catalog-workspace { min-width: 0; }
-  .apps-catalog-surface { gap: 14px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-  .apps-catalog-count { margin: 0; font-variant-numeric: tabular-nums; }
+  .apps-catalog-surface { gap: 6px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
   .apps-batch-actions { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto; padding-block: 4px; }
   .apps-batch-actions > span { overflow-wrap: anywhere; }
   .apps-batch-actions > button[data-size="icon"] { grid-row: 1; grid-column: 3; }
   .apps-batch-actions > .apps-batch-targets { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .apps-batch-actions > :deep(button) { min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+  .apps-batch-actions > .apps-batch-targets:lang(ru), .apps-targets:lang(ru) { grid-template-columns: .9fr 1.2fr .9fr; }
+  .apps-batch-actions :deep(button) { min-height: 44px; padding-inline: 6px; white-space: normal; overflow-wrap: anywhere; }
+  .apps-batch-actions > button:first-child :deep(.mn-button__content) { flex-wrap: nowrap; gap: 6px; }
+  .apps-batch-actions > button:first-child :deep(svg) { flex-shrink: 0; }
   .apps-catalog-list { gap: 0; }
   .apps-catalog-row { gap: 6px; min-width: 0; padding-block: 14px; }
   .apps-catalog-label { gap: 12px; align-items: center; min-height: 44px; }

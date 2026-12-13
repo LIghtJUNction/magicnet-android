@@ -60,6 +60,17 @@ function choose(item: PaletteItem | undefined): void {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
+  if (event.key === "Tab") {
+    trapFocusWithin(event, dialog.value);
+    return;
+  }
+  // Candidate navigation and cancellation belong to the input method until
+  // composition ends. Keep Escape away from document-level menu handlers
+  // without cancelling the input method's default behavior.
+  if (event.isComposing) {
+    if (event.key === "Escape") event.stopPropagation();
+    return;
+  }
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
@@ -81,12 +92,11 @@ function handleKeydown(event: KeyboardEvent): void {
     activeIndex.value = 0;
     return;
   }
-  if (event.key === "Enter" && event.target === input.value && !event.isComposing) {
+  if (event.key === "Enter" && event.target === input.value) {
     event.preventDefault();
     choose(activeItem.value);
     return;
   }
-  if (event.key === "Tab") trapFocusWithin(event, dialog.value);
 }
 
 onMounted(() => {
@@ -183,6 +193,7 @@ onUnmounted(() => {
   display: grid;
   max-width: 620px;
   max-height: calc(100% - max(12px, env(safe-area-inset-top)));
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   margin-inline: auto;
   overflow: hidden;

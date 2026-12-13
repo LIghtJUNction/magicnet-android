@@ -355,15 +355,18 @@ magicnet_install_onboarding
                     conn.close()
 
     def test_install_gates_and_no_tty_requirement(self):
-        cases = [("fresh", {}, {}, True), ("gui", {"IS_TTY": "false"}, {}, True),
-                 ("noninteractive", {"MAGICNET_NONINTERACTIVE": "1"}, {}, False),
-                 ("optout", {"MAGICNET_INSTALL_ONBOARDING": "0"}, {}, False),
-                 ("core-disabled", {"MAGIC_SINGBOX": "0"}, {}, False),
-                 ("recovery", {"BOOTMODE": "false"}, {}, False),
-                 ("url", {}, {"subscription.url": "https://old.example.test/sub\n"}, True),
-                 ("local", {}, {"subscription.local": "/local/subscription.yaml\n"}, True),
-                 ("standalone", {}, {"standalone-config": "", "config.json": "{}"}, True),
-                 ("comments", {}, {"subscription.url": " # configure later\n\n"}, True)]
+        cases = [("fresh", {}, {}, False), ("gui", {"IS_TTY": "false"}, {}, False),
+                 ("explicit", {"MAGICNET_INSTALL_ONBOARDING": "1"}, {}, True),
+                 ("forced", {"MAGICNET_SETUP": "force"}, {}, True),
+                 ("noninteractive", {"MAGICNET_NONINTERACTIVE": "1", "MAGICNET_SETUP": "force"}, {}, False),
+                 ("optout", {"MAGICNET_INSTALL_ONBOARDING": "0", "MAGICNET_SETUP": "force"}, {}, False),
+                 ("core-disabled", {"MAGIC_SINGBOX": "0", "MAGICNET_SETUP": "force"}, {}, False),
+                 ("recovery", {"BOOTMODE": "false", "MAGICNET_SETUP": "force"}, {}, False),
+                 ("url", {}, {"subscription.url": "https://old.example.test/sub\n"}, False),
+                 ("local", {}, {"subscription.local": "/local/subscription.yaml\n"}, False),
+                 ("standalone", {}, {"standalone-config": "", "config.json": "{}"}, False),
+                 ("comments", {}, {"subscription.url": " # configure later\n\n"}, False),
+                 ("forced-upgrade", {"MAGICNET_SETUP": "force"}, {"subscription.url": "https://old.example.test/sub\n"}, True)]
         for name, variables, files, expected in cases:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -372,6 +375,8 @@ magicnet_install_onboarding
                 for name, content in files.items():
                     (config / name).write_text(content)
                 env = dict(os.environ, MODPATH=tmp, BOOTMODE="true")
+                for key in ("MAGICNET_SETUP", "MAGICNET_INSTALL_ONBOARDING", "MAGICNET_NONINTERACTIVE", "MAGIC_SINGBOX"):
+                    env.pop(key, None)
                 env.update(variables)
                 script = '. "$1"; magicnet_onboarding_android_ready() { return 0; }; magicnet_onboarding_allowed'
                 result = subprocess.run([BUSYBOX, "ash", "-c", script, "test", str(HELPER)], env=env)
