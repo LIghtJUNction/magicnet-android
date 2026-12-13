@@ -19,6 +19,7 @@ const message = ref("");
 const failed = ref(false);
 const syntaxValid = ref(true);
 const reloadRequested = ref(false);
+const resetRequested = ref(false);
 const dirty = computed(() => text.value !== savedText.value);
 const loaded = computed(() => revision.value !== null);
 
@@ -99,10 +100,12 @@ async function preview() {
 async function save(applyNow: boolean) {
   await action(applyNow ? "apply" : "save", async () => {
     const submittedText = text.value;
-    const data = await request("set-file", { expected_revision: revision.value, patch: patch() });
-    acceptStatus(data);
-    savedText.value = submittedText;
-    message.value = t("覆写已保存，等待应用。");
+    if (dirty.value) {
+      const data = await request("set-file", { expected_revision: revision.value, patch: patch() });
+      acceptStatus(data);
+      savedText.value = submittedText;
+      message.value = t("覆写已保存，等待应用。");
+    }
     if (applyNow) {
       const applied = await request("apply-file", { expected_revision: revision.value });
       if (applied.configured_revision !== revision.value) fail("override.conflict");
@@ -113,6 +116,8 @@ async function save(applyNow: boolean) {
   });
 }
 async function reset() {
+  if (!resetRequested.value || busy.value) return;
+  resetRequested.value = false;
   await action("reset", async () => {
     acceptStatus(await request("reset-file", { expected_revision: revision.value }));
     text.value = "{}\n";
@@ -133,16 +138,23 @@ onMounted(load);
       <span v-if="loaded" class="override-state">{{ t(dirty ? "未保存" : pending ? "等待应用" : "已保存") }}</span>
     </header>
     <p class="override-help">{{ t("对象按字段合并，数组整体替换，null 删除字段。透明代理入口、热点策略和本地管理接口由 MagicNet 管理。") }}</p>
-    <fieldset :disabled="Boolean(busy)" class="override-editor"><ConfigCodeEditor v-model="text" :label="t('覆写 JSON 编辑器')" min-height="18rem" @syntax-state="syntaxValid = $event.valid && !$event.checking" /></fieldset>
+    <fieldset :disabled="Boolean(busy) || resetRequested" class="override-editor"><ConfigCodeEditor v-model="text" :label="t('覆写 JSON 编辑器')" min-height="18rem" @syntax-state="syntaxValid = $event.valid && !$event.checking" /></fieldset>
     <div class="override-actions">
-      <Button :disabled="Boolean(busy) || !loaded || !syntaxValid" @click="save(true)"><Play :size="16" aria-hidden="true" />{{ t(busy === 'apply' ? "应用中…" : "保存并应用") }}</Button>
-      <Button variant="secondary" :disabled="Boolean(busy) || !loaded || !syntaxValid" @click="preview"><Check :size="16" aria-hidden="true" />{{ t("校验预览") }}</Button>
-      <Button variant="ghost" :disabled="Boolean(busy) || !loaded || !syntaxValid || !dirty" @click="save(false)"><Save :size="16" aria-hidden="true" />{{ t("仅保存") }}</Button>
+      <Button :disabled="Boolean(busy) || resetRequested || !loaded || !syntaxValid" @click="save(true)"><Play :size="16" aria-hidden="true" />{{ t(busy === 'apply' ? "应用中…" : !dirty && pending ? "应用已保存的覆写" : "保存并应用") }}</Button>
+      <Button variant="secondary" :disabled="Boolean(busy) || resetRequested || !loaded || !syntaxValid" @click="preview"><Check :size="16" aria-hidden="true" />{{ t("校验预览") }}</Button>
+      <Button variant="ghost" :disabled="Boolean(busy) || resetRequested || !loaded || !syntaxValid || !dirty" @click="save(false)"><Save :size="16" aria-hidden="true" />{{ t("仅保存") }}</Button>
     </div>
     <div class="override-secondary">
       <Button variant="ghost" :disabled="Boolean(busy)" @click="copyDraft"><Copy :size="15" aria-hidden="true" />{{ t("复制草稿") }}</Button>
-      <Button variant="ghost" :disabled="Boolean(busy)" @click="requestReload"><RefreshCw :size="15" aria-hidden="true" />{{ t("重新读取") }}</Button>
-      <Button variant="ghost" :disabled="Boolean(busy) || !loaded" @click="reset"><RotateCcw :size="15" aria-hidden="true" />{{ t("一键重置覆写") }}</Button>
+      <Button variant="ghost" :disabled="Boolean(busy)" @click="resetRequested = false; requestReload()"><RefreshCw :size="15" aria-hidden="true" />{{ t("重新读取") }}</Button>
+      <Button variant="ghost" :disabled="Boolean(busy) || resetRequested || !loaded" @click="resetRequested = true; reloadRequested = false"><RotateCcw :size="15" aria-hidden="true" />{{ t("一键重置覆写") }}</Button>
+    </div>
+    <div v-if="resetRequested" class="override-reload" role="alert">
+      <p>{{ t("重置会删除已保存的覆写和未保存的草稿，并立即应用。订阅和其他设置将保留。") }}</p>
+      <div class="override-actions">
+        <Button variant="secondary" @click="resetRequested = false">{{ t("取消") }}</Button>
+        <Button :disabled="Boolean(busy)" @click="reset">{{ t("确认重置覆写") }}</Button>
+      </div>
     </div>
     <div v-if="reloadRequested" class="override-reload" role="alert">
       <p>{{ t("重新读取会丢弃未保存的草稿。") }}</p>

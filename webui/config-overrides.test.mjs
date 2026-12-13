@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { decodeMachineData, machineErrorCode } from './src/composables/machineStatus.ts';
 const source=readFileSync(new URL('./src/components/pages/ConfigOverridesCard.vue',import.meta.url),'utf8');
 const script=source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1].replace(/^import .*;\n/gm,'');
-const code=ts.transpileModule(script+'\nglobalThis.fixture={text,savedText,revision,pending,busy,message,failed,reloadRequested,requestReload,discardAndReload,load,preview,save,reset};',{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+const code=ts.transpileModule(script+'\nglobalThis.fixture={text,savedText,revision,pending,busy,message,failed,reloadRequested,resetRequested,requestReload,discardAndReload,load,preview,save,reset};',{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 function setup(handler) {
  const calls=[],payloads=[],removed=[];
  const context=vm.createContext({ref:value=>({value}),computed:fn=>({get value(){return fn()}}),onMounted(){},t:(s,p={})=>s.replace(/\{(\w+)\}/g,(_,k)=>p[k]??k),decodeMachineData,machineErrorCode,shellQuote:s=>JSON.stringify(s),Date,Math,JSON,Error,Number,
@@ -31,7 +31,7 @@ test('stale writes preserve the draft and never activate it',async()=>{
 });
 test('reset clears only override intent then applies it',async()=>{
  const x=setup(c=>c.includes('inspect')?response('override.inspect',status):response(c.includes('reset-file')?'override.reset':'override.apply',{configured_revision:3,pending:c.includes('reset-file')}));
- await x.f.load();await x.f.reset();assert.equal(JSON.stringify(x.payloads[0]),'{"expected_revision":2}');assert.equal(x.f.text.value,'{}\n');assert.equal(x.f.pending.value,false);assert.ok(x.calls.some(c=>c[0].startsWith('--json override apply-file ')));
+ await x.f.load();x.f.resetRequested.value=true;await x.f.reset();assert.equal(JSON.stringify(x.payloads[0]),'{"expected_revision":2}');assert.equal(x.f.text.value,'{}\n');assert.equal(x.f.pending.value,false);assert.ok(x.calls.some(c=>c[0].startsWith('--json override apply-file ')));
 });
 test('an edit during save is not marked as saved',async()=>{
  let finish;const x=setup(c=>c.includes('inspect')?response('override.inspect',status):new Promise(resolve=>{finish=resolve}));
@@ -46,4 +46,21 @@ test('dirty reload requires an explicit discard and keeps the draft until then',
  assert.equal(x.f.text.value,'{"log":{"level":"debug"}}');
  await x.f.discardAndReload();assert.equal(count,2);assert.equal(x.f.revision.value,2);
  assert.equal(JSON.parse(x.f.text.value).log.level,'error');
+});
+
+
+test('reset requires confirmation before issuing any write',async()=>{
+ const x=setup(()=>response('override.inspect',status));await x.f.load();
+ x.f.text.value='{"log":{"level":"debug"}}';await x.f.reset();
+ assert.equal(x.calls.length,1);assert.equal(x.f.text.value,'{"log":{"level":"debug"}}');
+});
+
+test('failed activation retries the saved revision without saving again',async()=>{
+ let attempts=0;
+ const x=setup(c=>c.includes('inspect')?response('override.inspect',status):c.includes('set-file')?response('override.set',{configured_revision:3,pending:true}):++attempts===1?({ok:false,stdout:JSON.stringify({schema:1,ok:false,command:'override.apply',error:{code:'override.busy'}})}):response('override.apply',{configured_revision:3,pending:false,service_running:false}));
+ await x.f.load();x.f.text.value='{"log":{"level":"info"}}';await x.f.save(true);
+ assert.equal(x.f.failed.value,true);assert.equal(x.f.pending.value,true);
+ await x.f.save(true);assert.equal(x.f.failed.value,false);assert.equal(x.f.pending.value,false);
+ assert.equal(x.calls.filter(c=>c[0].includes('set-file')).length,1);
+ assert.equal(attempts,2);assert.equal(x.payloads.at(-1).expected_revision,3);
 });

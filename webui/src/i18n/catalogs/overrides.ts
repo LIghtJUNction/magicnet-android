@@ -1,4 +1,7 @@
 export default {
+  "重置会删除已保存的覆写和未保存的草稿，并立即应用。订阅和其他设置将保留。": ["Resetting deletes saved overrides and unsaved drafts, then applies immediately. Subscriptions and other settings are preserved.", "Сброс удалит сохранённые переопределения и несохранённый черновик и сразу применит изменения. Подписки и остальные настройки сохранятся."],
+  "确认重置覆写": ["Confirm override reset", "Подтвердить сброс переопределений"],
+  "应用已保存的覆写": ["Apply saved overrides", "Применить сохранённые переопределения"],
   "覆写已生成，服务保持停止状态。": ["Overrides materialized. The service remains stopped.", "Переопределения подготовлены. Сервис остаётся остановленным."],
   "覆写已生成，运行状态待确认。": ["Overrides materialized. Runtime status is unconfirmed.", "Переопределения подготовлены. Состояние сервиса не подтверждено."],
   "已复制草稿": ["Draft copied", "Черновик скопирован"],

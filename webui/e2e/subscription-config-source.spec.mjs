@@ -6,7 +6,7 @@ import { subscriptionData } from "../machine-fixtures.mjs";
 async function mount(page, configuration = {}, urls = ["https://fixture.example.invalid/sub"]) {
   await page.addInitScript((data) => {
     localStorage.setItem("magicnet.webui.onboarding.v1", "dismissed");
-    window.__configSource = { data, held: [], writes: [], launches: [], hold: true };
+    window.__configSource = { data, held: [], writes: [], launches: [], hold: true, revision: 2, resets: 0, applies: 0, payload: "" };
     window.ksu = { spawn(command, _args, _options, callbackName) {
       const write = command.match(/sub config-source set (magicnet|provider)/);
       const respond = () => {
@@ -23,9 +23,22 @@ async function mount(page, configuration = {}, urls = ["https://fixture.example.
           return;
         } else if (command.includes("--json sub inspect")) {
           output = JSON.stringify({ schema: 1, ok: true, command: "sub.inspect", data: f.data });
+        } else if (command.includes("webui payload create tmp")) {
+          output = `/data/adb/modules/MagicNet/.cache/webui-payload/${command.match(/override-[0-9]+-[a-z0-9]+\.json/)[0]}`;
+        } else if (command.includes("--json override reset-file")) {
+          f.resets++; f.revision++;
+          output = JSON.stringify({ schema: 1, ok: true, command: "override.reset",
+            data: { configured_revision: f.revision, pending: true } });
+        } else if (command.includes("--json override apply-file")) {
+          f.applies++;
+          output = JSON.stringify(f.applies === 1
+            ? { schema: 1, ok: false, command: "override.apply", error: { code: "override.busy" } }
+            : { schema: 1, ok: true, command: "override.apply",
+              data: { configured_revision: f.revision, pending: false, service_running: false } });
+          cb.stdout.emit("data", output); cb.emit("exit", f.applies === 1 ? 1 : 0); return;
         } else if (command.includes("--json override inspect")) {
           output = JSON.stringify({ schema: 1, ok: true, command: "override.inspect",
-            data: { configured_revision: 0, materialized_revision: 0, pending: false, patch: {} } });
+            data: { configured_revision: f.revision, pending: false, patch: { log: { level: "warn" } } } });
         }
         if (output) cb.stdout.emit("data", output);
         cb.emit("exit", 0);
@@ -105,4 +118,29 @@ test("multiple sources cannot switch to an ambiguous provider configuration", as
   await expect(card.getByText("使用订阅商配置前，请先保留一个订阅来源。", { exact: true })).toBeVisible();
   await capture(card, testInfo, "source-multiple");
   expect(await page.evaluate(() => window.__configSource.writes)).toEqual([]);
+});
+
+
+test("override reset requires confirmation and failed activation retries without resetting again", async ({ page }, testInfo) => {
+  await mount(page);
+  await page.locator(".config-source").getByRole("link", { name: "配置覆写", exact: true }).click();
+  const card = page.locator(".override-card");
+  await expect(card.getByText("已读取覆写配置", { exact: true })).toBeVisible();
+  const reset = card.getByRole("button", { name: "一键重置覆写", exact: true });
+  await reset.click();
+  await expect(card.getByText(/重置会删除已保存的覆写和未保存的草稿/)).toBeVisible();
+  expect(await page.evaluate(() => window.__configSource.resets)).toBe(0);
+  await card.getByRole("button", { name: "取消", exact: true }).click();
+  expect(await page.evaluate(() => window.__configSource.resets)).toBe(0);
+  await reset.click();
+  await capture(card, testInfo, "override-reset-confirmation");
+  await card.getByRole("button", { name: "确认重置覆写", exact: true }).click();
+  await expect(card.getByRole("alert")).toContainText("override.busy");
+  await expect(card.getByText("等待应用", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.__configSource.resets)).toBe(1);
+  await card.getByRole("button", { name: "应用已保存的覆写", exact: true }).click();
+  await expect(card.getByText("覆写已生成，服务保持停止状态。", { exact: true })).toBeVisible();
+  await expect(card.getByText("等待应用", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => ({ resets: window.__configSource.resets, applies: window.__configSource.applies }))).toEqual({ resets: 1, applies: 2 });
+  await capture(card, testInfo, "override-reset-retried");
 });
