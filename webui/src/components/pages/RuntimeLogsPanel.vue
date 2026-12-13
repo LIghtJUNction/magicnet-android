@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { t } from "@/i18n";
-import { computed, onActivated, onDeactivated, onUnmounted, ref } from "vue";
+import { computed, onActivated, onDeactivated, onUnmounted, ref, watch } from "vue";
 import { Copy, FileText, Pause, Play, RefreshCw } from "lucide-vue-next";
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import Input from "@/components/ui/Input.vue";
 import { createVisibilityInterval } from "@/composables/visibilityInterval";
-import { useActionLock } from "@/composables/useActionLock";
 import { useMagicNet } from "@/composables/useMagicNet";
 import { copyText } from "@/utils";
 import { sanitizeOutputText } from "./outputDiagnostics";
@@ -19,7 +18,6 @@ import {
 } from "./runtimeLogInsights";
 
 const { runCli, state, compactOutput } = useMagicNet();
-const { isRunning, withAction } = useActionLock();
 type RuntimeLogTarget = "webui" | "sing-box" | "mcp" | "fswatch" | "supervisors";
 const target = ref<RuntimeLogTarget>("webui");
 const lines = ref("120");
@@ -29,16 +27,21 @@ const output = ref("");
 const copied = ref(false);
 const issueCopied = ref(false);
 const lastLabel = ref("");
-const loadedTarget = ref<RuntimeLogTarget>("webui");
+const refreshing = ref(false);
+let readInFlight = false;
+let revision = 0;
 const autoRefresh = ref(false);
-const poller = createVisibilityInterval(() => {
-  if (!isRunning("runtime-logs")) void refreshLogs();
-}, 5000);
+const poller = createVisibilityInterval(() => void refreshLogs(), 5000);
 
 const commandPreview = computed(() => {
   const count = normalizedLines();
   return target.value === "mcp" ? `mcp logs ${count}` : `service logs ${target.value} ${count}`;
 });
+watch(commandPreview, () => {
+  invalidateFeedback();
+  output.value = "";
+  lastLabel.value = "";
+}, { flush: "sync" });
 const logLines = computed(() => output.value.split(/\r?\n/).filter(Boolean));
 const logAnalysis = computed(() => analyzeRuntimeLogLines(logLines.value));
 const filteredLines = computed(() => logLines.value.filter((line) => {
@@ -61,23 +64,41 @@ const quickFilters = [
   { label: "Outbound", query: "outbound", level: "all" }
 ] as const;
 
+function invalidateFeedback(): void {
+  revision++;
+  refreshing.value = false;
+  copied.value = false;
+  issueCopied.value = false;
+}
+
 async function refreshLogs(): Promise<void> {
-  const command = commandPreview.value;
-  const label = {
-    webui: t("读取 WebUI 后台任务日志"),
-    "sing-box": t("读取 sing-box 日志"),
-    mcp: t("读取 MCP 日志"),
-    fswatch: t("读取 fswatch 日志"),
-    supervisors: t("读取监督器日志"),
-  }[target.value];
-  await withAction("runtime-logs", async () => {
-    // Reading logs must not replace the failed command we are investigating.
-    output.value = await runCli(command, label, true);
-    lastLabel.value = label;
-    loadedTarget.value = target.value;
-    copied.value = false;
-    issueCopied.value = false;
-  });
+  // Keep one native read in flight. A request for a newer view can wait
+  // behind it, but switching views again drops that pending request.
+  refreshing.value = true;
+  if (readInFlight) return;
+  readInFlight = true;
+  try {
+    while (refreshing.value) {
+      const version = revision;
+      const label = {
+        webui: t("读取 WebUI 后台任务日志"),
+        "sing-box": t("读取 sing-box 日志"),
+        mcp: t("读取 MCP 日志"),
+        fswatch: t("读取 fswatch 日志"),
+        supervisors: t("读取监督器日志"),
+      }[target.value];
+      // Reading logs must not replace the failed command we are investigating.
+      const text = await runCli(commandPreview.value, label, true);
+      if (version !== revision) continue;
+      invalidateFeedback();
+      output.value = text;
+      lastLabel.value = label;
+      return;
+    }
+  } finally {
+    readInFlight = false;
+    refreshing.value = false;
+  }
 }
 
 function startTimer(): void {
@@ -95,16 +116,20 @@ function toggleAutoRefresh(): void {
 }
 
 async function copyLogs(): Promise<void> {
+  const version = revision;
   const keyword = query.value.trim().toLowerCase();
   const safeLines = sanitizeOutputText(output.value).split(/\r?\n/);
   const safeFiltered = safeLines.filter((line) => (!keyword || line.toLowerCase().includes(keyword)) && runtimeLogLevelMatches(line, level.value));
-  copied.value = await copyText(safeFiltered.join("\n"));
+  const success = await copyText(safeFiltered.join("\n"));
+  if (version !== revision) return;
+  copied.value = success;
   state.notice = copied.value ? t("脱敏运行日志已复制。") : t("剪贴板不可用，运行日志未复制。");
 }
 
 async function copyIssueSummary(): Promise<void> {
-  issueCopied.value = await copyText(formatRuntimeLogIssueReport({
-    target: loadedTarget.value,
+  const version = revision;
+  const success = await copyText(formatRuntimeLogIssueReport({
+    target: target.value,
     lines: logLines.value,
     issueLines: issueLines.value,
     issueCount: logAnalysis.value.issueCount,
@@ -112,6 +137,8 @@ async function copyIssueSummary(): Promise<void> {
     errorCount: errorCount.value,
     otherIssueCount: logAnalysis.value.otherIssueCount
   }));
+  if (version !== revision) return;
+  issueCopied.value = success;
   state.notice = issueCopied.value ? t("日志问题摘要已复制。") : t("剪贴板不可用，日志问题摘要未复制。");
 }
 
@@ -135,15 +162,17 @@ function stopTimer(): void {
   poller.stop();
 }
 
-// Under <KeepAlive> the panel is deactivated (not unmounted) on tab switch, so
-// stop polling when hidden — otherwise it keeps firing root commands and
-// overwriting the global status/output from an off-screen tab — and resume it
-// on return if auto-refresh is still toggled on.
-onDeactivated(stopTimer);
+// Keep the last completed snapshot across KeepAlive visits, but discard
+// pending reads and clipboard feedback when the panel leaves the screen.
+function leave(): void {
+  stopTimer();
+  invalidateFeedback();
+}
+onDeactivated(leave);
 onActivated(() => {
   if (autoRefresh.value) startTimer();
 });
-onUnmounted(stopTimer);
+onUnmounted(leave);
 </script>
 
 <template>
@@ -154,7 +183,7 @@ onUnmounted(stopTimer);
         <p class="mt-1 text-sm leading-6 text-[var(--mn-ink-muted)]">{{ t("真实读取设备侧日志尾部，用于排查 sing-box 和 MCP。") }}</p>
       </div>
       <div class="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" :loading="isRunning('runtime-logs')" @click="refreshLogs">
+        <Button size="sm" variant="outline" :loading="refreshing" @click="refreshLogs">
           <RefreshCw :size="15" />{{ t("刷新") }}</Button>
         <Button size="sm" variant="secondary" @click="toggleAutoRefresh">
           <Pause v-if="autoRefresh" :size="15" />
