@@ -1150,6 +1150,7 @@ magicnet_singbox_update_subscription_unlocked() {
         MAGICNET_SUB_NATIVE_NODE_COUNT="$_imported"
     else
     _node_total=0
+    _parsed_sources=0
     _native_parser=none
     _native_complete=1
     while IFS= read -r _source_file || [ -n "$_source_file" ]; do
@@ -1167,6 +1168,7 @@ magicnet_singbox_update_subscription_unlocked() {
         if [ "$_native_kind" = clash ] && ! magicnet_singbox_native_clash_complete "$_source_file"; then
             _native_complete=0
         fi
+        _parsed_sources=$((_parsed_sources + 1))
         _node_total=$((_node_total + ${_node_count:-0}))
         case "$_native_parser:$_native_kind" in
         none:*) _native_parser="$_native_kind" ;;
@@ -1176,11 +1178,19 @@ magicnet_singbox_update_subscription_unlocked() {
     done <"$_sources_file"
     MAGICNET_SUB_NATIVE_PARSER="$_native_parser"
     MAGICNET_SUB_NATIVE_NODE_COUNT="$_node_total"
-    _semantic_expected_count=$(magicnet_singbox_count_native_nodes "$_nodes_dir" true) || {
-        magicnet_singbox_update_status convert failed native_count_failed || true
-        magicnet_singbox_update_cleanup_stage
-        return 1
-    }
+    # Each extracted file yields at most one native node. For one source,
+    # validated rows covering that upper bound also satisfy both lower bounds.
+    _single_nodes=
+    _semantic_expected_count=$_node_total
+    if [ "$_parsed_sources" -eq 1 ]; then
+        _single_nodes=$_nodes_dir
+    else
+        _semantic_expected_count=$(magicnet_singbox_count_native_nodes "$_nodes_dir" true) || {
+            magicnet_singbox_update_status convert failed native_count_failed || true
+            magicnet_singbox_update_cleanup_stage
+            return 1
+        }
+    fi
 
     info "Subscription update stage: convert"
     magicnet_singbox_update_status convert running none || true
@@ -1188,7 +1198,7 @@ magicnet_singbox_update_subscription_unlocked() {
         [ "$MAGICNET_SUB_CONVERTER_AVAILABLE" = 1 ]; then
         MAGICNET_SUB_CONVERTER_ATTEMPTED=1
         MAGICNET_SUB_CONVERTER_RESULT=failed
-        if magicnet_singbox_build_outbounds_with_proxylink "$_sources_file" "$_outbounds_file" "$_semantic_expected_count" >"${_sub_stage_dir}/proxylink-counts.txt" 2>/dev/null; then
+        if magicnet_singbox_build_outbounds_with_proxylink "$_sources_file" "$_outbounds_file" "$_semantic_expected_count" "$_single_nodes" >"${_sub_stage_dir}/proxylink-counts.txt" 2>/dev/null; then
             # shellcheck disable=SC2046
             set -- $(cat "${_sub_stage_dir}/proxylink-counts.txt")
             _imported="$1"

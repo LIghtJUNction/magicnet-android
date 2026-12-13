@@ -90,6 +90,17 @@ magicnet_singbox_subscription_filter_file() {{ printf '/dev/null\\n'; }}
             self.assertNotEqual(cp.returncode, 0)
         return cp
 
+    def test_legacy_ss_batch_keeps_credentials_fragment_and_other_rows(self):
+        auth = b'aes-256-gcm:p@ss:word'
+        body = base64.b64encode(auth + b'@example.invalid:443').decode().rstrip('=')
+        encoded = base64.urlsafe_b64encode(auth).decode().rstrip('=')
+        other = ['ss://broken#x', 'ss://other@host:443#tag', 'vmess://opaque']
+        source = self.file('legacy', '\n'.join([f'ss://{body}#A%20B'] + other))
+        dest = self.root / 'normalized'
+        self.shell(f'magicnet_singbox_normalize_legacy_ss {source} {dest}')
+        self.assertEqual(dest.read_text().splitlines(),
+                         [f'ss://{encoded}@example.invalid:443#A%20B'] + other)
+
     def test_nested_lists_anchors_comments_and_bom_are_two_nodes(self):
         for name, text in [('plain', NESTED), ('bom', '\ufeff' + NESTED.replace('\n', '\r\n'))]:
             source = self.file(name, text)
