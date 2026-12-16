@@ -93,7 +93,7 @@ test('confirmed Play recovery, explicit reapplication and rollback retain the sh
 
 test('unsupported platforms have no write button or success claim',async({page})=>{
   await mount(page,'unsupported');
-  await expect(page.getByText('当前平台没有已验证的厂商策略接口，无法确认 Play 的联网限制。',{exact:true})).toBeVisible();
+  await expect(page.getByText(/无法确认厂商联网限制。.*移动数据、Wi-Fi 和后台联网权限/)).toBeVisible();
   await expect(page.getByRole('button',{name:'解除联网限制',exact:true})).toHaveCount(0);
   expect(await page.evaluate(()=>window.__playRecovery.writes)).toEqual([]);
 });
@@ -159,4 +159,23 @@ test('malformed automatic status clears stale success and does not confirm the s
   expect(await page.evaluate(()=>window.__playRecovery.automaticWrites)).toEqual(['--json network-access automatic off --confirm']);
   expect(await page.evaluate(()=>window.__playRecovery.automaticReads)).toBe(2);
   expect(await page.evaluate(()=>window.__playRecovery.writes)).toEqual([]);
+});
+
+test('Play feedback shortcut preserves an existing report and explains how to check access', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('magicnet.webui.onboarding.v1', 'dismissed'));
+  await page.goto('/', { waitUntil: 'networkidle' });
+  await page.evaluate(async () => {
+    const { state } = (await import('/src/composables/useMagicNet.ts')).useMagicNet();
+    state.issueReporter.open = true;
+  });
+  const shortcut = page.getByRole('button', { name: '填写 Google Play 故障' });
+  const note = page.locator('#issue-summary');
+  await note.fill('商店可以搜索，无法下载');
+  await expect(shortcut).toBeDisabled();
+  await expect(note).toHaveValue('商店可以搜索，无法下载');
+  await note.fill('');
+  await shortcut.click();
+  await expect(note).toHaveValue('Google Play 商店加载失败');
+  await expect(page.getByText(/先到「工具 → Play 商店联网修复」/)).toBeVisible();
+  await expect(shortcut).toBeDisabled();
 });

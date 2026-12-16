@@ -142,7 +142,10 @@ onUnmounted(() => {
           <legend class="sr-only">{{ t('问题概述') }}</legend>
           <template v-if="isRouteFeedback">
             <p class="text-sm leading-6 text-[var(--mn-ink-muted)]">{{ t("先复现故障，再立即收集。报告优先保留 Google Play/GMS 路由；没有样本会明确标注，不能代表应用可用。") }}</p>
-            <Button variant="outline" size="sm" :disabled="loading" @click="summary = t('Google Play 商店加载失败')">{{ t("填写 Google Play 故障") }}</Button>
+            <Button variant="outline" size="sm" :disabled="loading || !!summary.trim()" @click="summary = t('Google Play 商店加载失败')">{{ t("填写 Google Play 故障") }}</Button>
+            <p v-if="summary.includes('Google Play')" class="text-xs leading-5 text-[var(--mn-ink-muted)]">
+              {{ t("先到「工具 → Play 商店联网修复」检查联网限制。仍有问题时，请说明是打开、搜索还是下载失败。") }}
+            </p>
             <Field
               :label="t('补充说明（可选）')"
               :hint="t('不填写也可以直接提交；MagicNet 会自动采集最近的路由样本和错误上下文。')"

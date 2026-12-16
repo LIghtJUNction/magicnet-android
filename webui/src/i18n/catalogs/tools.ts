@@ -29,7 +29,7 @@ export default {
   "无法读取系统联网策略，请稍后重试。": ["Could not read system network policies. Try again later.", "Не удалось прочитать сетевые политики. Повторите позже."],
   "选择需要解除的限制；共享身份会影响下面列出的全部应用。": ["Choose the restriction to remove. Shared identities affect every listed app.", "Выберите ограничение. Общий идентификатор затрагивает все перечисленные приложения."],
   "未发现 Play / GMS 的已知联网限制。": ["No known Play / GMS network restriction found.", "Известных сетевых ограничений Play / GMS не найдено."],
-  "当前平台没有已验证的厂商策略接口，无法确认 Play 的联网限制。": ["This platform has no verified vendor policy interface; Play restrictions could not be confirmed.", "Нет проверенного интерфейса производителя; ограничения Play не подтверждены."],
+  "无法确认厂商联网限制。请在系统设置中检查 Play 商店和 Google Play 服务的移动数据、Wi-Fi 和后台联网权限。": ["Vendor restrictions could not be verified. In system settings, check mobile data, Wi-Fi and background access for Play Store and Google Play services.", "Не удалось проверить ограничения производителя. В настройках системы проверьте мобильные данные, Wi-Fi и фоновый доступ для Play Маркета и сервисов Google Play."],
   "已恢复原联网策略。": ["Original network policy restored.", "Исходная сетевая политика восстановлена."],
   "系统策略已回读确认。现在打开 Play 商店，测试搜索和下载。": ["System policy readback verified. Open Play Store and test search and downloads.", "Системная политика проверена. Откройте Play Маркет и проверьте поиск и загрузки."],
   "操作未确认成功，请重新检查。": ["Operation was not confirmed successful. Check again.", "Успех операции не подтверждён. Проверьте снова."],

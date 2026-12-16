@@ -12,7 +12,7 @@ for (const unavailable of [false, true]) test(`route collection retains partial 
     runtime:{singBoxState:'sing-box'},lastCommand:'',operationCapture:{command:''},backgroundTask:{label:'',args:'',status:'idle'}};
   const device={schema:1,scope:'read_only_feedback',package_lookup:'available',packages:[{package:'com.android.vending',uid:10123}],memory:{processes:[{rss_kib:102400,anonymous_kib:50000}]}};
   const responses={
-    'api conns':JSON.stringify({connections:[{metadata:{host:'play.google.com',processPath:'/system/bin/app_process64 (10123)'},chains:['private-provider','google-proxy'],rule:'route(google-proxy)'}]}),
+    'api conns':JSON.stringify({connections:[{metadata:{host:'play.google.com',processPath:'10123'},chains:['private-provider','google-proxy'],rule:'route(google-proxy)'}]}),
     '--json service status':JSON.stringify({schema:1,ok:true,command:'service.status',data:{core:{sing_box:{running:true,rss_kib:102400}}}}),
     'api proxies':JSON.stringify({proxies:{'google-proxy':{now:'private-provider'},'private-provider':{type:'Trojan'}}}),
     'service logs sing-box 240':'outbound/trojan[private-provider] play.google.com timeout',
@@ -28,6 +28,8 @@ for (const unavailable of [false, true]) test(`route collection retains partial 
     for(const name of ['api conns','--json service status','api proxies','service logs sing-box 240','support bundle'])assert.ok(calls.some(([command,quiet])=>command===name&&quiet===true));
     for(const section of ['core and readiness','selector paths','memory and configuration','route feedback samples','routing/error log tail'])assert.ok(copied.includes(`[${section}]`),section);
     assert.match(copied,/play\.google\.com/);assert.match(copied,/com\.android\.vending/);
+    assert.match(copied,/play_store_routes=1/);
+    assert.doesNotMatch(copied+state.output,/10123/);
     assert.match(copied,/rss_kib=102400/);assert.ok(copied.length<=5200);
     assert.match(state.output,/Full focused evidence/);
     assert.doesNotMatch(copied+state.output,/private-provider|private transport detail/);

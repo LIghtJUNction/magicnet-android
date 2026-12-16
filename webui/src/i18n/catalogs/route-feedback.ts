@@ -39,6 +39,10 @@ export default {
   "仅移除本机节点及自动生成的路由；不会注销账号或删除云端设备。": ["Only the local endpoint and generated routes are removed, not your account or cloud device.", "Удаляются только локальный узел и созданные маршруты, не аккаунт и не устройство в облаке."],
   "确认移除": ["Confirm removal", "Подтвердить удаление"],
   "先复现故障，再立即收集。报告优先保留 Google Play/GMS 路由；没有样本会明确标注，不能代表应用可用。": ["Reproduce the failure, then collect immediately. Google Play/GMS routes are prioritized; missing samples are marked, not treated as app success.", "Воспроизведите сбой и сразу соберите данные. Маршруты Google Play/GMS имеют приоритет; отсутствие примеров не считается успешной работой."],
+  "先到「工具 → Play 商店联网修复」检查联网限制。仍有问题时，请说明是打开、搜索还是下载失败。": [
+    "Check restrictions in Tools → Play Store network recovery. If it still fails, mention whether it happens on launch, search or download.",
+    "Проверьте ограничения в разделе «Инструменты → Восстановление сети Play Маркета». Если сбой остался, уточните, когда он возникает — при запуске, поиске или скачивании.",
+  ],
   "Google Play 商店加载失败": ["Google Play Store fails to load", "Не загружается Google Play"],
   "填写 Google Play 故障": ["Describe a Google Play failure", "Указать сбой Google Play"],
 } as const;

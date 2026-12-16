@@ -100,7 +100,7 @@ async function inspect(): Promise<void> {
   rows.value = parsed.rows;
   message.value = parsed.rows.length ? t("选择需要解除的限制；共享身份会影响下面列出的全部应用。")
     : parsed.observed ? t("未发现 Play / GMS 的已知联网限制。")
-      : t("当前平台没有已验证的厂商策略接口，无法确认 Play 的联网限制。");
+      : t("无法确认厂商联网限制。请在系统设置中检查 Play 商店和 Google Play 服务的移动数据、Wi-Fi 和后台联网权限。");
 }
 async function refresh() {
   if (isRunning("play-recovery")) return;

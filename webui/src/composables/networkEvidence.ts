@@ -16,9 +16,14 @@ export function safeRouteText(text: string): string {
     (_all, prefix, type, tag) => `${prefix}/${type}[${safeRouteHop(tag)}]`)
     .replace(/\broute\(([^)\r\n]*)\)/gi, (_all, tag) => `route(${safeRouteHop(tag)})`);
 }
+export function playPackageEvidence(process: string): "store" | "services" | null {
+  const packages = process.split(",").map(name => name.trim());
+  if (packages.includes("com.android.vending")) return packages.length === 1 ? "store" : null;
+  return packages.some(name => name === "com.google.android.gms" || name === "com.google.android.gsf") ? "services" : null;
+}
 export function isGoogleEvidence(domain: string, process: string, chain: string): boolean {
   return /(?:^|\.)(?:google\.com|googleapis\.com|gstatic\.com|googleusercontent\.com|ggpht\.com|gvt1\.com|gvt2\.com)$/.test(domain)
-    || /\b(?:com\.android\.vending|com\.google\.android\.(?:gms|gsf))\b/.test(process)
+    || playPackageEvidence(process) !== null
     || chain.split(" -> ").includes("google-proxy");
 }
 /** Whole lines only: never present a cut rule as an intact routing decision. */
@@ -130,9 +135,21 @@ export function enrichPlayPackages(text: string, packages: Map<number, string[]>
     for (const item of root.connections.slice(0,2048)) {
       if (!object(item) || !object(item.metadata)) continue;
       const meta = item.metadata;
-      const match = typeof meta.processPath === "string" ? meta.processPath.match(/\(([0-9]+)\)$/) : null;
-      const uid = Number.isSafeInteger(meta.uid) ? Number(meta.uid) : match ? Number(match[1]) : -1;
-      if (packages.has(uid)) meta.processPackageName = packages.get(uid)!.join(",");
+      if ((typeof meta.processPackageName === "string" && meta.processPackageName.trim())
+          || (Array.isArray(meta.packageNames) && meta.packageNames.length > 0)) continue;
+      // The pinned Clash API emits a bare UID when neither a path nor a package
+      // is available. A numeric processName alone could instead be a PID.
+      const path = typeof meta.processPath === "string" ? meta.processPath.trim() : "";
+      const packagePrefix = /^\w+(?:\.\w+)+(?:[\s:]|$)/;
+      if (packagePrefix.test(path) || (typeof meta.processName === "string" && packagePrefix.test(meta.processName))) continue;
+      const pathUid = path.match(/^\d+$| \((\d+)\)$/);
+      const explicit = typeof meta.uid === "string" && /^\d+$/.test(meta.uid) ? Number(meta.uid) : meta.uid;
+      const derived = pathUid ? Number(pathUid[1] ?? pathUid[0]) : undefined;
+      if (explicit != null && derived != null && explicit !== derived) continue;
+      const uid = explicit ?? derived;
+      if (typeof uid !== "number" || !Number.isSafeInteger(uid) || uid < 0) continue;
+      const names = packages.get(uid);
+      if (names?.length) meta.processPackageName = names.join(",");
     }
     return JSON.stringify(root);
   } catch { return text; }

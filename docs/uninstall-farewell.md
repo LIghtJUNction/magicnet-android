@@ -52,21 +52,24 @@ not supported. Silent/recovery uninstalls skip the page; supported overrides are
 `MAGICNET_NONINTERACTIVE=1` and `MAGICNET_UNINSTALL_FAREWELL=0`.
 
 The page supports Chinese, English and Russian, system light/dark appearance,
-and narrow mobile viewports. Both choices are optional:
+and narrow mobile viewports. Users can close the page at any time.
 
-- Agree opens the repository's **new issue draft** in a separate tab, with the
-  module version and feedback outline. The user signs in if needed, edits,
-  reviews and submits it. The original tab retains the farewell message and a
-  retry link; it does not claim that an issue was submitted.
-- Decline leaves the farewell message, performs no navigation, and asks no more
-  questions within that page session.
+- Select one reason, describe the experience in up to 360 UTF-16 units, or do
+  both. Nothing is preselected. With no reason, blank, invisible or punctuation-only
+  input cannot open GitHub. Examples are placeholders and never enter the issue.
+- The page checks for common link, IP and credential patterns locally. This is a
+  reminder, not a guarantee of redaction. Users should remove sensitive content.
+- Only the explicit draft button opens MagicNet/issues/new in a separate tab.
+  The URL contains the version, selected reason and entered text, with empty
+  sections omitted. It can appear in browser history and reaches GitHub before
+  submission. The user reviews and submits publicly on GitHub. No template file
+  or account on the device is required to compose the draft.
+- The original tab offers retry and edit, with input preserved across languages.
+  Skip clears the local input without navigating. No script means no draft link.
 
-Only a bounded ASCII version string is read from `module.prop` as data; it is
-passed in a URL fragment. No subscription, node, logs, device identifier or
-account credential is collected. No external resource or analytics request is
-made by the page before agreement. The draft warns that GitHub issues are public.
-The feedback template must be merged to the default branch before GitHub can use
-it in production.
+Only a bounded ASCII version string is read from module.prop via a URL fragment.
+No device identifier, account, subscription, node or log is added automatically.
+No analytics, persistent draft storage or external assets are used.
 
 ## Verification
 

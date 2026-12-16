@@ -74,9 +74,74 @@ class FarewellPageTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#thanks").is_visible())
         self.assertIn("v1.5.4+test", self.page.locator("#version").inner_text())
 
+    def test_empty_text_never_opens_github(self) -> None:
+        feedback = self.page.locator("#feedback")
+        note = self.page.locator("#note")
+        for value in ("", " \n\t ", "\u200b\u200d\ufeff", "……", "。 \u3164"):
+            note.fill(value)
+            self.assertTrue(feedback.is_disabled(), repr(value))
+            feedback.evaluate("button => button.click()")
+            self.assertIsNone(self.page.locator("#retry").get_attribute("href"))
+        self.assertEqual(len(self.context.pages), 1)
+        self.assertEqual(self.requests, [])
+
+    def test_reason_alone_is_sufficient_and_reversible(self) -> None:
+        reason = self.page.locator("#reasons button").first
+        feedback = self.page.locator("#feedback")
+        reason.click()
+        self.assertTrue(feedback.is_enabled())
+        reason.click()
+        self.assertTrue(feedback.is_disabled())
+        reason.click()
+        self.assertEqual(self.requests, [])
+        self.page.locator("#retry").evaluate("el => el.addEventListener('click', e => e.preventDefault())")
+        feedback.click()
+        query = parse_qs(urlparse(self.page.locator("#retry").get_attribute("href")).query)
+        self.assertEqual(query["body"], ["MagicNet: v1.5.4+test\n\n## 卸载原因\n应用连不上网"])
+        self.assertIn("应用连不上网", query["title"][0])
+        self.assertEqual(self.requests, [])
+
+    def test_private_text_blocks_even_a_selected_reason(self) -> None:
+        self.page.locator("#reasons button").first.click()
+        for value in ("节点 ss://secret", "https://example.invalid", "192.0.2.1", "2001:db8::1", "token=abc"):
+            self.page.locator("#note").fill(value)
+            self.assertTrue(self.page.locator("#feedback").is_disabled())
+            self.assertTrue(self.page.locator("#warning").inner_text())
+            self.assertIsNone(self.page.locator("#retry").get_attribute("href"))
+        self.page.locator("#note").fill("设置页很慢")
+        self.assertTrue(self.page.locator("#feedback").is_enabled())
+        self.assertEqual(self.requests, [])
+
+    def test_text_only_retry_edit_and_locale(self) -> None:
+        self.page.locator("#retry").evaluate("el => el.addEventListener('click', e => e.preventDefault())")
+        self.page.locator("#note").fill("  停止后又启动了  ")
+        self.page.locator("#feedback").click()
+        retry = self.page.locator("#retry")
+        self.assertTrue(retry.is_visible())
+        self.assertEqual(parse_qs(urlparse(retry.get_attribute("href")).query)["body"],
+                         ["MagicNet: v1.5.4+test\n\n## 使用体验\n停止后又启动了"])
+        self.page.locator("#language").select_option("ru")
+        self.assertIn("Мой отзыв", parse_qs(urlparse(retry.get_attribute("href")).query)["body"][0])
+        self.page.locator("#edit").click()
+        self.assertIsNone(retry.get_attribute("href"))
+        self.assertEqual(self.page.locator("#note").input_value().strip(), "停止后又启动了")
+        self.page.locator("#reasons button").last.click()
+        self.page.locator("#language").select_option("en")
+        self.assertEqual(self.page.locator("[aria-pressed=true]").inner_text(), "No longer needed")
+        self.page.locator("#note").fill("测" * 360)
+        self.page.locator("#feedback").click()
+        href = retry.get_attribute("href")
+        self.assertLess(len(href.encode()), 7000)
+        self.assertIn("测" * 360, parse_qs(urlparse(href).query)["body"][0])
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.errors, [])
+
     def test_accept_opens_prefilled_draft_only_and_keeps_farewell_tab(self) -> None:
         if OFFLINE:
             self.skipTest("browser navigation blocked by host policy; run normal mode in CI")
+        self.page.locator("#reasons button").nth(1).click()
+        self.page.locator("#note").fill("  分组不见了 & #1 + 2\n第二行  ")
+        self.assertEqual(self.requests, [])
         with self.context.expect_page() as opened:
             self.page.locator("#feedback").click()
         popup = opened.value
@@ -85,45 +150,32 @@ class FarewellPageTests(unittest.TestCase):
         self.assertEqual(url.netloc, "github.com")
         self.assertEqual(url.path, "/LIghtJUNction/MagicNet/issues/new")
         query = parse_qs(url.query)
-        self.assertEqual(query["template"], ["uninstall_feedback.md"])
-        self.assertIn("卸载反馈", query["title"][0])
-        self.assertIn("MagicNet: v1.5.4+test", query["body"][0])
-        self.assertNotIn("labels", query)
-        self.assertNotIn("assignee", query)
+        self.assertEqual(set(query), {"title", "body"})
+        self.assertEqual(query["title"], ["[卸载反馈] 订阅或节点异常"])
+        self.assertEqual(query["body"], ["MagicNet: v1.5.4+test\n\n## 卸载原因\n订阅或节点异常\n\n## 使用体验\n分组不见了 & #1 + 2\n第二行"])
         self.assertIsNone(popup.evaluate("window.opener"))
+        self.assertEqual(popup.evaluate("document.referrer"), "")
         self.assertFalse(self.page.is_closed())
         self.assertTrue(self.page.locator("#thanks").is_visible())
-        self.assertTrue(self.page.locator("#retry").is_visible())
+        self.assertEqual(self.page.locator("#retry").get_attribute("href"), popup.url)
         self.assertFalse(self.page.locator("#choices").is_visible())
         self.assertEqual(self.errors, [])
 
-    def test_draft_link_and_accept_state(self) -> None:
-        href = self.page.locator("#feedback").get_attribute("href")
-        self.assertIsNotNone(href)
-        self.assertLess(len(href.encode()), 7000)
-        query = parse_qs(urlparse(href).query)
-        self.assertIn("MagicNet: v1.5.4+test", query["body"][0])
-        self.assertEqual(self.page.locator("#feedback").get_attribute("target"), "_blank")
-        self.assertIn("noreferrer", self.page.locator("#feedback").get_attribute("rel"))
-        # Test the UI state separately from the navigation test above.
-        self.page.locator("#feedback").evaluate("el => el.addEventListener('click', e => e.preventDefault())")
-        self.page.locator("#feedback").click()
-        self.assertTrue(self.page.locator("#thanks").is_visible())
-        self.assertTrue(self.page.locator("#retry").is_visible())
-        self.assertEqual(self.requests, [])
-
     def test_decline_does_not_navigate_or_close(self) -> None:
+        self.page.locator("#note").fill("未发送的内容")
         self.page.locator("#decline").click()
+        self.assertEqual(self.page.locator("#note").input_value(), "")
+        self.assertIsNone(self.page.locator("#retry").get_attribute("href"))
         self.assertEqual(self.requests, [])
         self.assertEqual(len(self.context.pages), 1)
         self.assertTrue(self.page.locator("#thanks").is_visible())
         self.assertFalse(self.page.locator("#retry").is_visible())
-        self.assertIn("没关系", self.page.locator("#status").inner_text())
+        self.assertIn("谢谢", self.page.locator("#status").inner_text())
         self.assertFalse(self.page.is_closed())
 
     def test_language_switch_preserves_decline(self) -> None:
         self.page.locator("#decline").click()
-        for language, phrase in [("en", "No problem"), ("ru", "Хорошо"), ("zh", "没关系")]:
+        for language, phrase in [("en", "Thanks"), ("ru", "Спасибо"), ("zh", "谢谢")]:
             self.page.locator("#language").select_option(language)
             self.assertIn(phrase, self.page.locator("#status").inner_text())
             self.assertFalse(self.page.locator("#choices").is_visible())

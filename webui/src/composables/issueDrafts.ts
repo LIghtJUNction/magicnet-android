@@ -1,6 +1,6 @@
 import { t } from "@/i18n";
 import { redactFeedbackSecrets } from "@/composables/feedbackSecrets";
-import { ROUTE_TAGS, safeRouteHop, safeRouteText, isGoogleEvidence, boundedLines, compactSupport } from "@/composables/networkEvidence";
+import { ROUTE_TAGS, safeRouteHop, safeRouteText, isGoogleEvidence, playPackageEvidence, boundedLines, compactSupport } from "@/composables/networkEvidence";
 const MAX_ISSUE_BODY_CHARS = 5200;
 
 export type IssueKind =
@@ -185,9 +185,10 @@ function connectionProcess(metadata: Record<string, unknown>): string {
     || (Array.isArray(metadata.packageNames) ? metadata.packageNames.filter(name => typeof name === "string" && /^[a-zA-Z0-9_.]{1,160}$/.test(name)).join(",") : "");
   if (packageName) return packageName;
   const processName = safeString(metadata.processName);
-  if (processName) return processName;
+  if (processName && !/^\d+$/.test(processName)) return processName;
   const processPath = safeString(metadata.processPath);
-  const fallback = processPath.split("/").filter(Boolean).at(-1) || "";
+  const fallback = (processPath.split("/").filter(Boolean).at(-1) || "").replace(/ \(\d+\)$/, "");
+  if (/^\d+$/.test(fallback) || (!fallback && processName)) return "package-unavailable";
   // The core emits app_process64 before package names. Do not label it a package.
   return /^app_process(?:32|64)?\b/.test(fallback) ? `package-unavailable ${fallback}` : fallback;
 }
@@ -267,7 +268,7 @@ export function summarizeRoutingFeedback(text: string, maxRoutes = 24): string {
     const raw = Array.isArray(root.connections) ? root.connections : null;
     if (!raw) return "active_connections=unavailable";
 
-    const samples: Array<{ signature: string; line: string; count: number; google: boolean }> = [];
+    const samples: Array<{ signature: string; line: string; count: number; google: boolean; play: ReturnType<typeof playPackageEvidence> }> = [];
     const seen = new Map<string, number>();
     for (const value of raw.slice(0, 2048)) {
       if (!value || typeof value !== "object") continue;
@@ -299,6 +300,7 @@ export function summarizeRoutingFeedback(text: string, maxRoutes = 24): string {
         signature,
         count: 1,
         google: isGoogleEvidence(domain, process, chain),
+        play: playPackageEvidence(process),
         line: [
           process ? `app=${process}` : "",
           domain ? `domain=${domain}` : "domain=[ip-only-or-unavailable]",
@@ -312,9 +314,13 @@ export function summarizeRoutingFeedback(text: string, maxRoutes = 24): string {
 
     }
 
-    const ordered = [...samples].sort((a, b) => Number(b.google) - Number(a.google)).slice(0, Math.max(1, Math.min(128, maxRoutes)));
+    const rank = (sample: typeof samples[number]) =>
+      sample.play === "store" ? 3 : sample.play === "services" ? 2 : Number(sample.google);
+    const ordered = [...samples].sort((a, b) => rank(b) - rank(a)).slice(0, Math.max(1, Math.min(128, maxRoutes)));
     return [
       `google_related_routes=${samples.filter(sample => sample.google).length}`,
+      `play_store_routes=${samples.filter(sample => sample.play === "store").length}`,
+      `play_services_routes=${samples.filter(sample => sample.play === "services").length}`,
       "coverage=active_connections_only; failed_short_lived_connections_may_be_missing",
       "play_app_status=not_tested",
       "privacy_note=explicit route feedback; app package names and destination domains are included",
