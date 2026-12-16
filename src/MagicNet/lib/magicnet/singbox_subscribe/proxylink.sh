@@ -56,6 +56,57 @@ magicnet_singbox_proxylink_source_is_singbox_json() (
         "$_proxylink_detect_source_file" >/dev/null 2>&1
 )
 
+# Proxylink can omit native multiplex settings. Index plain peers too, so that
+# an ambiguous projection cannot apply one peer's settings to another.
+magicnet_singbox_proxylink_restore_multiplex() (
+    _mux_jq=$(magicnet_singbox_proxylink_jq) || return 1
+    _mux_tmp="$2.multiplex.$$"
+    umask 077
+    trap 'rm -f "$_mux_tmp"' 0
+    trap 'exit 1' 1 2 3 15
+
+    # shellcheck disable=SC2016 # jq expressions use literal dollar signs.
+    magicnet_singbox_run_proxylink "$_mux_jq" -en \
+        --slurpfile source "$1" --slurpfile converted "$2" '
+      def source_nodes:
+        if (.outbounds | type) == "array" then .outbounds[]
+        elif .type and .server then . else empty end
+        | select(type == "object" and (.server | type) == "string"
+                 and (.type | type) == "string" and (.server_port | type) == "number");
+      def identity:
+        [.type, .server, .server_port, .username, .password, .uuid, .method,
+         .transport.type, .transport.path, (.tls.server_name // .server)];
+      def key($tag): [identity, $tag] | tojson;
+      # The pinned converter assigns node_N to unnamed nodes and appends
+      # _N to repeated names. Never use the array position as an identity.
+      def possible_tags($counts):
+        (.tag // "") as $tag | $tag,
+        (if $tag | test("^node_[0-9]+$") then "" else empty end),
+        (if $tag | test("_[0-9]+$") then $tag | sub("_[0-9]+$"; "")
+           | select($counts[.] > 1) else empty end);
+      [$source[0] | source_nodes] as $rows
+      | if any($rows[]; (.multiplex | type) == "object") then
+          (reduce $rows[] as $row ({}; .[($row.tag // "")] += 1)) as $counts
+          | (reduce $rows[] as $row ({};
+            ($row | key(.tag // "")) as $k
+            | {mux: $row.multiplex} as $record
+            | .[$k] |= (if . == null or . == $record then $record
+                        else {ambiguous: true} end)
+          )) as $index
+          | $converted[0]
+          | .outbounds |= map(
+              if type == "object" and .server then
+                . as $node
+                | [possible_tags($counts) as $tag | $index[($node | key($tag))] | select(. != null)] | unique
+                | if length > 1 or .[0].ambiguous then error("ambiguous multiplex options")
+                  elif (.[0].mux | type) == "object" then .[0].mux as $mux | $node + {multiplex: $mux}
+                  else $node end
+              else . end)
+        else $converted[0] end
+    ' >"$_mux_tmp" || return 1
+    chmod 600 "$_mux_tmp" && mv -f "$_mux_tmp" "$2"
+)
+
 # Convert legacy whole-authority SS links to SIP002 in one pass. Preserve
 # every other line and leave ambiguous or non-UTF8 payloads untouched.
 magicnet_singbox_normalize_legacy_ss() (
@@ -92,7 +143,8 @@ magicnet_singbox_run_proxylink_source() {
     if magicnet_singbox_proxylink_source_is_singbox_json "$_proxylink_source_for"; then
         MAGICNET_SUB_CONVERTER_FORMAT=singbox
         if magicnet_singbox_run_proxylink "$_proxylink_source_bin" -singbox "$_proxylink_source_for" \
-            -format singbox -o "$_proxylink_output_file"; then
+            -format singbox -o "$_proxylink_output_file" &&
+            magicnet_singbox_proxylink_restore_multiplex "$_proxylink_source_for" "$_proxylink_output_file"; then
             _proxylink_source_rc=0
         else
             _proxylink_source_rc=$?

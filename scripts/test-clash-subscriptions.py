@@ -888,6 +888,118 @@ magicnet_singbox_update_subscription_unlocked
         self.assertEqual(nodes[0]['transport']['path'], '/fixture')
         self.assertNotIn('insecure', nodes[0]['tls'])
 
+    def singbox_multiplex_fixture(self):
+        multiplex = {
+            'enabled': True,
+            'protocol': 'smux',
+            'max_connections': 4,
+            'max_streams': 512,
+            'padding': True,
+        }
+        source = self.file('singbox-multiplex.json', json.dumps({'outbounds': [
+            {
+                'type': 'trojan', 'tag': 'hk-mux', 'server': '192.0.2.10',
+                'server_port': 443, 'password': 'fixture',
+                'tls': {'enabled': True, 'server_name': 'tls.example.invalid'},
+                'transport': {
+                    'type': 'ws', 'path': '/fixture',
+                    'headers': {'Host': 'tls.example.invalid'},
+                },
+                'multiplex': multiplex,
+            },
+            {
+                'type': 'shadowsocks', 'tag': 'jp-mux', 'server': '192.0.2.20',
+                'server_port': 27311, 'method': '2022-blake3-aes-128-gcm',
+                'password': 'fixture:fixture', 'multiplex': multiplex,
+            },
+            {
+                'type': 'trojan', 'tag': 'plain-control', 'server': '192.0.2.30',
+                'server_port': 443, 'password': 'fixture',
+                'tls': {'enabled': True, 'server_name': 'plain.example.invalid'},
+            },
+        ]}))
+        return source, multiplex
+
+    def check_singbox_multiplex_preserved(self, converter):
+        source, multiplex = self.singbox_multiplex_fixture()
+        nodes = self.convert([source], converter, expected=3)
+        self.assertEqual(nodes['hk-mux']['multiplex'], multiplex)
+        self.assertEqual(nodes['jp-mux']['multiplex'], multiplex)
+        self.assertNotIn('multiplex', nodes['plain-control'])
+
+    def test_singbox_json_multiplex_survives_converter_field_projection(self):
+        jq = shlex.quote(shutil.which('jq') or 'jq')
+        converter = self.file('converter', '#!/bin/sh\n'
+            'while [ "$#" -gt 0 ]; do case "$1" in -singbox) src="$2"; shift;; '
+            '-o) out="$2"; shift;; esac; shift; done\n'
+            f'{jq} \'del(.outbounds[].multiplex)\' "$src" >"$out"\n')
+        converter.chmod(0o700)
+        self.check_singbox_multiplex_preserved(converter)
+
+    @unittest.skipUnless(CONVERTER, 'real converter is exercised by the evidence job')
+    def test_real_singbox_json_multiplex_survives_converter_field_projection(self):
+        self.check_singbox_multiplex_preserved(CONVERTER)
+
+
+    def restore_mux(self, source, converted, success=True):
+        inp = self.file('source.json', json.dumps({'outbounds': source}))
+        out = self.file('output.json', json.dumps({'outbounds': converted}))
+        self.shell(f'magicnet_singbox_proxylink_restore_multiplex {inp} {out}', success=success)
+        self.assertFalse(list(self.root.glob('output.json.multiplex.*')))
+        return json.loads(out.read_text())['outbounds']
+
+    def test_multiplex_distinguishes_plain_peers_and_generated_tags(self):
+        base = dict(type='trojan', server='192.0.2.1', server_port=443)
+        mux = {'enabled': True, 'protocol': 'smux'}
+        named = dict(base, tag='peer', password='plain')
+        second = dict(base, tag='peer', password='other')
+        no_tag = dict(base, password='untagged')
+        source = [named, dict(second, multiplex=mux), dict(no_tag, multiplex=mux)]
+        converted = [dict(no_tag, tag='node_3'), named, dict(second, tag='peer_2')]
+        restored = self.restore_mux(source, converted)
+        self.assertEqual(restored, [dict(converted[0], multiplex=mux), named,
+                                    dict(converted[2], multiplex=mux)])
+
+    def test_multiplex_rejects_ambiguous_projection_without_rewriting_output(self):
+        base = dict(type='trojan', tag='peer', server='192.0.2.1', server_port=443,
+                    password='fixture')
+        source = [base, dict(base, multiplex={'enabled': True})]
+        self.assertEqual(self.restore_mux(source, [base], success=False), [base])
+
+    def test_multiplex_does_not_guess_an_unrelated_numbered_tag(self):
+        base = dict(type='trojan', server='192.0.2.1', server_port=443)
+        converted = [dict(base, tag='independent_2')]
+        source = [dict(base, tag='independent', multiplex={'enabled': True})]
+        self.assertEqual(self.restore_mux(source, converted), converted)
+
+    def test_multiplex_timeout_keeps_converter_output_intact(self):
+        source = self.file('input.json', '{"outbounds":[]}')
+        out = self.file('original.json', '{"outbounds":[]}')
+        self.shell('magicnet_singbox_run_proxylink() { return 124; }\n'
+                   f'magicnet_singbox_proxylink_restore_multiplex {source} {out}', success=False)
+        self.assertEqual(out.read_text(), '{"outbounds":[]}')
+        self.assertFalse(list(self.root.glob('original.json.multiplex.*')))
+
+    def test_multiplex_index_handles_many_reordered_nodes(self):
+        base = dict(type='trojan', server='192.0.2.1', server_port=443)
+        nodes = [dict(base, tag=f'peer-{i}') for i in range(2000)]
+        source = [dict(n, multiplex={'enabled': bool(i % 2)}) for i, n in enumerate(nodes)]
+        self.assertEqual(self.restore_mux(source, nodes[::-1]), source[::-1])
+
+    @unittest.skipUnless(CONVERTER, 'pinned converter provides generated names')
+    def test_real_multiplex_restores_only_the_matching_credentials(self):
+        base = dict(type='trojan', server='192.0.2.1', server_port=443)
+        mux = {'enabled': True, 'protocol': 'smux'}
+        source = self.file('repeated.json', json.dumps({'outbounds': [
+            dict(base, password='untagged', multiplex=mux),
+            dict(base, tag='same', password='plain'),
+            dict(base, tag='same', password='other', multiplex=mux),
+        ]}))
+        nodes = self.convert([source], CONVERTER, expected=3)
+        self.assertEqual(nodes['node_1']['multiplex'], mux)
+        self.assertNotIn('multiplex', nodes['same'])
+        self.assertEqual(nodes['same_2']['multiplex'], mux)
+
     def convert(self, files, converter, expected=0, success=True):
         sources = self.file('sources.txt', ''.join(str(p) + '\n' for p in files))
         out = self.root / 'out.json'
