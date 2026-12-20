@@ -13,6 +13,9 @@ trap cleanup EXIT
     CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off \
         go test -count=1 -mod=readonly -tags with_ebpf \
         ./common/ebpf ./protocol/ebpf ./include ./option
+    CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off \
+        go test -count=1 -mod=readonly -tags with_ebpf,with_tailscale,with_clash_api,with_lx_probe \
+        ./experimental/clashapi ./protocol/tailscale
     package_index=0
     for package in ./common/ebpf ./protocol/ebpf ./include ./option; do
         package_index=$((package_index + 1))

@@ -513,6 +513,11 @@ pub(crate) fn api_response(
     if method != "GET" {
         args.extend(["-X", method]);
     }
+    if method == "PUT" && path.starts_with("/proxies/") {
+        // CLI transactions already own durable intent; replay/rollback must not
+        // turn runtime-only writes into fresh dashboard preferences.
+        args.extend(["-H", "X-MagicNet-Selector-Transient: 1"]);
+    }
     if matches!(method, "PUT" | "PATCH") {
         args.extend(["-H", "Content-Type: application/json", "--data", payload]);
     }

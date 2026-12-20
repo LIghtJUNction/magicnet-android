@@ -78,8 +78,13 @@ fn request_response(
     let deadline = Instant::now() + timeout;
     let mut stream =
         TcpStream::connect_timeout(&address, timeout).map_err(|_| "local API connection failed")?;
+    let selector_header = if method == "PUT" && path.starts_with("/proxies/") {
+        "X-MagicNet-Selector-Transient: 1\r\n"
+    } else {
+        ""
+    };
     let head = format!(
-        "{method} {path} HTTP/1.0\r\nHost: {authority}\r\nConnection: close\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        "{method} {path} HTTP/1.0\r\nHost: {authority}\r\nConnection: close\r\nAccept: application/json\r\nContent-Type: application/json\r\n{selector_header}Content-Length: {}\r\n\r\n",
         body.len()
     );
     // Keep the caller's body borrowed; joining it to the request head used to

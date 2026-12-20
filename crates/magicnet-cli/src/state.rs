@@ -212,6 +212,11 @@ fn overrides_record(app: &App) -> StateRecord {
     }
 }
 
+// Dashboard hook changes only selector intent, so publish just that domain.
+pub(crate) fn reconcile_selectors(app: &App) -> Result<(), String> {
+    publish_records(app, &[(Domain::Selectors, selectors_record(app))])
+}
+
 pub(crate) fn reconcile_wifi(app: &App) -> Result<(), String> {
     let supervisor = supervisor_pid(app, "wifi-policy", "magicnet-wifi-policy");
     publish_records(

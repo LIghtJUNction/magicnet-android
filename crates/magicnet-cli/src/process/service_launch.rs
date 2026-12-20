@@ -111,6 +111,10 @@ pub(crate) fn launch_singbox_worker(app: &App) -> Result<(), String> {
     }
     let mut command = Command::new(app.moddir.join("bin/sing-box"));
     command
+        .env(
+            "MAGICNET_SELECTOR_HELPER",
+            app.moddir.join("bin/magicnet-cli"),
+        )
         .arg("run")
         .arg("-c")
         .arg(app.moddir.join(".config/sing-box/config.json"))

@@ -82,6 +82,13 @@ remain descriptor-validated mode `0600` files; the framework receives the module
 
 A persistent user choice must not be hidden in `.state`. Selector choices therefore live at `.config/magicnet/selector-selections.json`. The previous `.state/sing-box/selector-selections.json` path remains a read-compatible migration source; the next successful selector save writes the `.config` path and removes the old file only when every legacy key/value has been preserved.
 
+Clash API dashboard selector changes (except the separately owned hotspot policy)
+use the same checked, locked store through an opt-in private core-to-CLI hook.
+The authenticated API validates membership, persists the intent before changing
+runtime, and returns an error if the store is unavailable. CLI-managed runtime
+writes (including startup replay and rollback) carry an internal transient header
+so they do not rewrite durable intent. No selector names enter canonical state.
+
 ## Transactional publication
 
 `magicnet-cli` reconciles all canonical machine records from one observation pass. It calculates the complete snapshot first, compares it with the previous files, and sends all changed records through the existing multi-file transaction primitive. The transaction stages and syncs replacements and rolls already-published files back if a later replacement fails.

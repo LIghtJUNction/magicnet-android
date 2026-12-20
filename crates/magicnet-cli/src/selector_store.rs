@@ -101,6 +101,35 @@ fn load_checked(app: &App) -> Result<BTreeMap<String, String>, String> {
     Ok(load_path_checked(&legacy_path(app))?.unwrap_or_default())
 }
 
+// Private core hook: only the authenticated Clash handler invokes this with a
+// validated member. stdin avoids exposing private group/node names in argv.
+pub(crate) fn persist_dashboard_selection(app: &App, mut input: impl Read) -> Result<(), String> {
+    let mut bytes = Vec::new();
+    input
+        .by_ref()
+        .take(65537)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "selector hook input unavailable")?;
+    if bytes.len() > 65536 {
+        return Err("selector hook input too large".into());
+    }
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| "selector hook input invalid")?;
+    let group = value["group"]
+        .as_str()
+        .filter(|s| !s.is_empty() && *s != "hotspot")
+        .ok_or("selector hook group invalid")?;
+    let node = value["node"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("selector hook node invalid")?;
+    set_checked(app, group, Some(node))?;
+    // This is the durable intent projection, not proof of live API state.
+    if crate::state::reconcile_selectors(app).is_err() {
+        eprintln!("[warn] selector state reconciliation deferred");
+    }
+    Ok(())
+}
+
 pub(crate) fn selected_checked(app: &App, group: &str) -> Result<Option<String>, String> {
     Ok(load_checked(app)?.remove(group))
 }
@@ -308,6 +337,46 @@ mod tests {
             log_dir: root.join(".log"),
         };
         (app, root)
+    }
+
+    #[test]
+    fn dashboard_hook_updates_same_store_for_restart_and_rejects_invalid_intent() {
+        let (app, root) = app();
+        set_checked(&app, "youtube-music-proxy", Some("youtube-music-auto")).unwrap();
+        set_checked(&app, "unrelated", Some("keep")).unwrap();
+        persist_dashboard_selection(
+            &app,
+            br#"{"group":"youtube-music-proxy","node":"node with spaces"}"#.as_slice(),
+        )
+        .unwrap();
+        let restarted = App::from_module_root(root.clone());
+        assert_eq!(
+            selected_checked(&restarted, "youtube-music-proxy")
+                .unwrap()
+                .as_deref(),
+            Some("node with spaces")
+        );
+        assert_eq!(
+            selected_checked(&restarted, "unrelated")
+                .unwrap()
+                .as_deref(),
+            Some("keep")
+        );
+        let before = fs::read(path(&app)).unwrap();
+        for bad in [
+            br#"{"group":"hotspot","node":"direct"}"#.as_slice(),
+            br#"{"group":"a","node":""}"#.as_slice(),
+            b"invalid",
+        ] {
+            assert!(persist_dashboard_selection(&app, bad).is_err());
+        }
+        assert_eq!(fs::read(path(&app)).unwrap(), before);
+        fs::write(path(&app), b"corrupt").unwrap();
+        assert!(
+            persist_dashboard_selection(&app, br#"{"group":"a","node":"b"}"#.as_slice()).is_err()
+        );
+        assert_eq!(fs::read(path(&app)).unwrap(), b"corrupt");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

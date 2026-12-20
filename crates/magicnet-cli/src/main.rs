@@ -132,6 +132,9 @@ fn main() {
     } else {
         match args.first().map(String::as_str) {
             Some("__singbox-launch") if args.len() == 1 => process::launch_singbox(&app),
+            Some("__selector-persist") if args.len() == 1 => {
+                selector_store::persist_dashboard_selection(&app, io::stdin().lock())
+            }
             Some("__singbox-launch-worker") if args.len() == 1 => {
                 process::launch_singbox_worker(&app)
             }
