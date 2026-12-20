@@ -481,7 +481,14 @@ class WorkflowStructureTest(unittest.TestCase):
             self.assertNotIn("~/.rustup", rust["path"])
         steps = yaml.safe_load((WORKFLOWS / "exec.yml").read_text())["jobs"]["build"]["steps"]
         kam = next(step for step in steps if step["name"] == "Setup kam")
-        self.assertEqual(kam["with"]["cache-targets"], "kam")
+        self.assertEqual(kam["uses"], "./.github/actions/setup-release-kam")
+        action = yaml.safe_load((WORKFLOWS.parent / "actions/setup-release-kam/action.yml").read_text())
+        kam_cache = next(step["with"] for step in action["runs"]["steps"] if "actions/cache@" in step.get("uses", ""))
+        self.assertEqual(kam_cache["path"], "~/.cargo/bin/kam")
+        self.assertIn("11394ce0a08d1e6c6e57a6aaf63c3fca9d1ad6a4", kam_cache["key"])
+        installer = next(step["run"] for step in action["runs"]["steps"] if "run" in step)
+        self.assertIn("--rev 11394ce0a08d1e6c6e57a6aaf63c3fca9d1ad6a4 --locked --bin kam", installer)
+        self.assertIn("version_matches ||", installer)
         ndk = next(step for step in steps if step["name"] == "Install Android cargo build tool")
         self.assertIn("cache-hit != 'true'", ndk["if"])
         go_cache = next(step["with"] for step in steps

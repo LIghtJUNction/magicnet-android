@@ -98,7 +98,7 @@ checks fingerprints; the workflow never skips compilation based only on a cache 
 manager. Tests, type checks, packaging, checksums, and smoke tests still run.
 No final release ZIP is included in these new caches.
 
-Only Kam's own cache is enabled in setup-kam. Its whole-`~/.rustup` cache is
+The pinned release KAM action installs the reviewed v0.6.16 Git source and caches only the Kam executable. Its whole-`~/.rustup` cache is
 disabled so it cannot overwrite a freshly installed Rust toolchain. The release
 build installs its required `aarch64-linux-android` target; the AVD job also
 installs `x86_64-linux-android`. The first run populates the new namespaces;

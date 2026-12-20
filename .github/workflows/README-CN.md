@@ -82,7 +82,7 @@ Rust 缓存覆盖 registry/git 依赖与 `target/`；模块构建和质量检查
 补充 Node/npm 与 Bun 下载缓存，覆盖 WebUI 的两种包管理器。测试、类型检查、
 打包、校验和及冒烟检查照常执行；这些新增缓存不包含最终发布 ZIP。
 
-setup-kam 只保留 Kam 自身缓存，关闭整个 `~/.rustup` 的恢复，避免旧缓存覆盖
+固定发布 KAM action 从已审核 v0.6.16 Git 源码安装，只缓存 Kam 可执行文件，关闭整个 `~/.rustup` 的恢复，避免旧缓存覆盖
 刚安装的 Rust 工具链。发布构建安装 `aarch64-linux-android` target；AVD 任务另行
 安装 `x86_64-linux-android`。新缓存命名空间需要首轮填充，实际加速幅度取决于
 后续命中情况。
