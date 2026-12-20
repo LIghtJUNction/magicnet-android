@@ -487,7 +487,7 @@ class WorkflowStructureTest(unittest.TestCase):
         self.assertEqual(kam_cache["path"], "~/.cargo/bin/kam")
         self.assertIn("11394ce0a08d1e6c6e57a6aaf63c3fca9d1ad6a4", kam_cache["key"])
         installer = next(step["run"] for step in action["runs"]["steps"] if "run" in step)
-        self.assertIn("--rev 11394ce0a08d1e6c6e57a6aaf63c3fca9d1ad6a4 --locked --bin kam", installer)
+        self.assertIn("--rev 11394ce0a08d1e6c6e57a6aaf63c3fca9d1ad6a4 --locked --bin kam --force kam", installer)
         self.assertIn("version_matches ||", installer)
         ndk = next(step for step in steps if step["name"] == "Install Android cargo build tool")
         self.assertIn("cache-hit != 'true'", ndk["if"])

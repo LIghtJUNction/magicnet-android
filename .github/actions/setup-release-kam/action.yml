@@ -27,7 +27,7 @@ runs:
           # rate-limited. Install the exact official tagged source, not latest.
           CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_NET_RETRY=4 \
             cargo install --git https://github.com/MemDeco-WG/Kam.git \
-            --rev 11394ce0a08d1e6c6e57a6aaf63c3fca9d1ad6a4 --locked --bin kam --force
+            --rev 11394ce0a08d1e6c6e57a6aaf63c3fca9d1ad6a4 --locked --bin kam --force kam
         fi
         version_matches || { echo "::error::Expected KAM $expected"; exit 1; }
         "$binary" --version
