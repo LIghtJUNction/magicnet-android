@@ -13,8 +13,20 @@ trap cleanup EXIT
     CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off \
         go test -count=1 -mod=readonly -tags with_ebpf \
         ./common/ebpf ./protocol/ebpf ./include ./option
+    # Exercise the fork's unexported CLI binding without modifying the pinned submodule.
+    python3 - "$ROOT" > "$test_root/rebind.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+name = "magicnet_rebind_test.go"
+print(json.dumps({"Replace": {
+    str(root / "sing-box/protocol/tailscale" / name): str(root / "scripts/fixtures" / name),
+}}))
+PY
     CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off \
-        go test -count=1 -mod=readonly -tags with_ebpf,with_tailscale,with_clash_api,with_lx_probe \
+        go test -count=1 -mod=readonly -overlay="$test_root/rebind.json" \
+        -tags with_ebpf,with_tailscale,with_clash_api,with_lx_probe \
         ./experimental/clashapi ./protocol/tailscale
     package_index=0
     for package in ./common/ebpf ./protocol/ebpf ./include ./option; do

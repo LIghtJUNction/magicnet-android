@@ -271,7 +271,13 @@ export function parsePackageCatalog(value: unknown): PackageInfo[] | null {
   const result: PackageInfo[] = [];
   for (const item of value.packages) {
     if (!item || typeof item !== "object" || !("packageName" in item) || !("appLabel" in item) || typeof item.packageName !== "string" || typeof item.appLabel !== "string" || !/^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)+$/.test(item.packageName)) return null;
-    result.push({ packageName: item.packageName, appLabel: item.appLabel, versionName: "", versionCode: 0, isSystem: false, uid: 0 });
+    if ("isSystem" in item && typeof item.isSystem !== "boolean") return null;
+    result.push({
+      packageName: item.packageName,
+      appLabel: item.appLabel.trim() || item.packageName,
+      versionName: "", versionCode: 0, uid: 0,
+      isSystem: "isSystem" in item && typeof item.isSystem === "boolean" ? item.isSystem : null,
+    });
   }
   return result.sort((a,b) => a.appLabel.localeCompare(b.appLabel));
 }
@@ -288,7 +294,7 @@ export function parsePackages(text: string): PackageInfo[] {
       versionName: "",
       versionCode: 0,
       appLabel: packageName,
-      isSystem: false,
+      isSystem: null,
       uid: 0,
     }));
 }

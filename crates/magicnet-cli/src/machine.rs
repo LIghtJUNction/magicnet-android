@@ -279,7 +279,8 @@ fn capabilities_value() -> Value {
                 "bounded_tun_auto_route_recovery",
                 "automatic_google_network_recovery",
                 "subscription_config_source",
-                "additive_routing_overlay"
+                "additive_routing_overlay",
+                "app_catalog_system_flag"
             ],
             "private_commands": ["sub.inspect", "wifi.inspect", "override.inspect", "network-access.inspect", "app.inspect"],
             "json_flag_positions": ["prefix", "suffix"],
@@ -899,6 +900,11 @@ mod tests {
             .unwrap()
             .iter()
             .any(|feature| feature == "local_zashboard_readiness"));
+        assert!(value["data"]["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|feature| feature == "app_catalog_system_flag"));
         assert_eq!(value["data"]["mutation_commands"][1], "override.set");
         assert_eq!(
             value["data"]["private_commands"],

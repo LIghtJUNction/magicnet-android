@@ -34,19 +34,10 @@ for (const required of [
   );
 }
 
-assert.match(
-  app,
-  /const ONBOARDING_STORAGE_KEY = "magicnet\.webui\.onboarding\.v1"/,
-);
-assert.match(app, /window\.localStorage\.getItem\(ONBOARDING_STORAGE_KEY\)/);
-assert.match(
-  app,
-  /window\.localStorage\.setItem\(ONBOARDING_STORAGE_KEY, value\)/,
-);
-assert.match(
-  app,
-  /if \(state\.hasKsu && !readOnboardingPreference\(\)\)/,
-  "automatic setup is only useful in a device WebView; browser previews keep manual help",
+assert.doesNotMatch(
+  app.slice(app.indexOf("onMounted("), app.indexOf("onUnmounted(")),
+  /launchOnboarding|requestOnboarding|showOnboarding\.value\s*=\s*true/,
+  "initial device reads must not place a dialog over the first action",
 );
 assert.match(app, /<OnboardingDialog/);
 assert.match(app, /@dismiss="closeOnboarding\(\)"/);

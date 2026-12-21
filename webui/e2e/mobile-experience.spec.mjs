@@ -173,7 +173,7 @@ test("application batches expose every result while selection remains limited to
   await expect(page.getByRole("checkbox", { name: "选择 com.example.mobile135", exact: true })).toBeVisible();
   await expect(more).toHaveCount(0);
 
-  const search = page.getByRole("searchbox", { name: "搜索已安装应用包名", exact: true });
+  const search = page.getByRole("searchbox", { name: "搜索应用名或包名", exact: true });
   await search.fill("mobile135");
   await expect(rows).toHaveCount(1);
   await expect(page.getByText("已显示 1 / 1 个应用", { exact: true })).toBeVisible();

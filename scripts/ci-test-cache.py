@@ -43,6 +43,7 @@ SCOPES = {
         "sing-box.version", "README.md", "kam.toml", "update.json", ".gitmodules",
         "rules", "rules-release.json",
         "crates/magicnet-cli/src/service.rs", "crates/magicnet-cli/src/commands.rs",
+        "crates/magicnet-cli/android",
     ),
     # Network regression jobs use production network/DNS policy plus the exact
     # test command operand. Keep UI, packaging, and unrelated Rust edits out.
@@ -56,7 +57,10 @@ SCOPES = {
     ),
     "components": ("installer", "src", "hooks", "scripts", ".github", "kam.toml", "update.json"),
     "webui": ("webui", "src", "scripts", "installer", ".github", "kam.toml"),
-    "singbox": ("sing-box", "sing-box.version", "scripts/build-sing-box.sh", ".gitmodules"),
+    "singbox": (
+        "sing-box", "sing-box.version", "scripts/build-sing-box.sh", ".gitmodules",
+        "scripts/fixtures/magicnet_rebind_test.go",
+    ),
 }
 COMMON = (
     "scripts/ci-test-cache.py",

@@ -13,7 +13,6 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronRight,
-  Settings2,
   Stethoscope,
   Save,
   Share2,
@@ -158,10 +157,12 @@ const serviceSignal = computed(() => {
   if (connectionStatus.value.routeState === "attention" || serviceStatus.value.state === "unready") return "attention";
   return connectionStatus.value.routeState;
 });
-const detailStart = ref<HTMLElement | null>(null);
 function showDetails() {
-  detailStart.value?.focus({ preventScroll: true });
-  detailStart.value?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  const details = document.querySelector<HTMLDetailsElement>("#mn-runtime-details");
+  if (!details) return;
+  details.open = true;
+  details.querySelector("summary")?.focus({ preventScroll: true });
+  details.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
 }
 const compactControl = computed(() => state.hasKsu && (state.phase === "error" || serviceStatus.value.state === "unready" ||
   state.connectivity.warning || Boolean(state.runtime.transparentRecentError)));
@@ -548,7 +549,8 @@ onActivated(() => {
       </button>
       <div class="mn-control-status" role="status" aria-live="polite">
         <h2>{{ controlTitle }}</h2>
-        <p v-if="controlDescription && !nextStep" class="mn-control-description">{{ controlDescription }}</p>
+        <p v-if="nextStep?.action === 'start'" class="mn-control-description">{{ t("点上方开关启动服务") }}</p>
+        <p v-else-if="controlDescription && !nextStep" class="mn-control-description">{{ controlDescription }}</p>
       </div>
       <template v-if="nextStep && nextStep.action !== 'start'">
         <p class="mn-control-description">{{ nextStep.detail }}</p>
@@ -556,12 +558,10 @@ onActivated(() => {
           {{ nextStep.label }}<ArrowRight :size="16" aria-hidden="true" />
         </Button>
       </template>
-      <button type="button" class="mn-detail-link" :title="t('运行详情')" @click="showDetails">
-        <template v-if="serviceSignal === 'active'">
-          <span><span class="sr-only">{{ t("运行详情") }} </span>{{ transparentOverviewLabel }}</span>
-          <span v-if="showLatency"><span class="sr-only">Google </span>{{ state.connectivity.latencyMs }} ms</span>
-        </template>
-        <span v-else>{{ t("运行详情") }}</span>
+      <button v-if="serviceSignal === 'active'" type="button" class="mn-detail-link"
+        aria-controls="mn-runtime-details" :title="t('运行详情')" @click="showDetails">
+        <span><span class="sr-only">{{ t("运行详情") }} </span>{{ transparentOverviewLabel }}</span>
+        <span v-if="showLatency"><span class="sr-only">Google </span>{{ state.connectivity.latencyMs }} ms</span>
         <ChevronDown :size="15" aria-hidden="true" />
       </button>
     </section>
@@ -584,17 +584,30 @@ onActivated(() => {
       </div>
     </section>
 
-    <div ref="detailStart" class="mn-home-workspace" tabindex="-1">
-      <div class="mn-facts-heading">
-        <h3>{{ t("运行证据") }}</h3>
+    <div class="mn-home-workspace">
+      <div class="mn-control-destinations">
         <Button class="mn-control-refresh" variant="ghost" size="sm" :disabled="!state.hasKsu" :aria-disabled="isRunning('refresh-control-status') || undefined" @click="withAction('refresh-control-status', () => refreshStatus())">
           <RefreshCw :size="17" :class="{ 'motion-safe:animate-spin': isRunning('refresh-control-status') }" aria-hidden="true" />{{ t("刷新状态") }}
         </Button>
+        <button type="button" @click="emit('goto-tab', 'health')">
+          <Stethoscope :size="18" aria-hidden="true" />{{ t("检查网络") }}<ChevronRight :size="17" aria-hidden="true" />
+        </button>
       </div>
+      <section v-if="(state.hasKsu && state.runtime.singBoxState === 'sing-box') || singBoxUiError" class="mn-dashboard-entry" :aria-label="t('Zashboard 快捷入口')">
+        <Button class="mn-dashboard-open" variant="ghost" :disabled="!state.hasKsu" :loading="openingSingBoxUi" @click="openSingBoxUi('zashboard')">
+          <PanelsTopLeft :size="20" aria-hidden="true" />
+          <span>{{ openingSingBoxUi ? t("正在连接 Zashboard") : t("打开 Zashboard") }}</span>
+          <ArrowUpRight :size="17" aria-hidden="true" />
+        </Button>
+        <div v-if="singBoxUiError" class="mn-dashboard-error" role="alert"><p>{{ t(singBoxUiError) }}</p><Button variant="ghost" @click="emit('goto-tab', 'webui')">{{ t("面板设置与修复") }}<ArrowRight :size="16" /></Button></div>
+      </section>
+    </div>
+
+    <SectionDisclosure id="mn-runtime-details" :title="t('运行详情')">
       <dl class="mn-control-metrics" :aria-label="t('运行证据')">
         <div>
           <dt>{{ t("实际模式") }}</dt>
-          <dd :class="{ 'mn-metric-unknown': !state.hasKsu || !['tun', 'local', 'hybrid'].includes(state.runtime.transparentEffectiveMode) }">{{ state.hasKsu ? transparentOverviewLabel : t("未确认") }}</dd>
+          <dd :class="{ 'mn-metric-unknown': !state.hasKsu || !['tun', 'local', 'hybrid'].includes(state.runtime.transparentEffectiveMode) }">{{ state.hasKsu ? transparentEffectiveLabel : t("未确认") }}</dd>
         </div>
         <div>
           <dt>
@@ -611,31 +624,9 @@ onActivated(() => {
           <dd v-else class="mn-metric-unknown">{{ t("暂不可用") }}</dd>
         </div>
       </dl>
-      <div class="mn-control-destinations">
-        <button type="button" @click="emit('goto-tab', 'health')">
-          <Stethoscope :size="20" aria-hidden="true" />{{ t("检查网络") }}<ChevronRight :size="17" aria-hidden="true" />
-        </button>
-        <button type="button" @click="emit('goto-tab', 'webui')">
-          <Settings2 :size="20" aria-hidden="true" />{{ t("面板设置") }}<ChevronRight :size="17" aria-hidden="true" />
-        </button>
-      </div>
-
-      <section class="mn-dashboard-entry" :aria-label="t('Zashboard 快捷入口')">
-        <Button class="mn-dashboard-open" variant="ghost" :disabled="!state.hasKsu" :loading="openingSingBoxUi" @click="openSingBoxUi('zashboard')">
-          <PanelsTopLeft :size="20" aria-hidden="true" />
-          <span>{{ openingSingBoxUi ? t("正在连接 Zashboard") : t("打开 Zashboard") }}</span>
-          <ArrowUpRight :size="17" aria-hidden="true" />
-        </Button>
-        <p v-if="!state.hasKsu" class="mn-dashboard-hint">{{ t("在模块管理器中打开后可使用") }}</p>
-        <div v-if="singBoxUiError" class="mn-dashboard-error" role="alert"><p>{{ t(singBoxUiError) }}</p><Button variant="ghost" @click="emit('goto-tab', 'webui')">{{ t("面板设置与修复") }}<ArrowRight :size="16" /></Button></div>
-      </section>
-    </div>
-
-    <SectionDisclosure :title="t('运行详情')">
       <dl class="mn-service-facts" :aria-label="t('运行证据')">
         <div><dt>sing-box</dt><dd>{{ coreFact }}</dd></div>
         <div><dt>{{ t("服务检查") }}</dt><dd>{{ readinessFact }}</dd></div>
-        <div><dt>{{ t("实际模式") }}</dt><dd>{{ state.hasKsu ? transparentEffectiveLabel : t("未确认") }}</dd></div>
       </dl>
     </SectionDisclosure>
     <SectionDisclosure :title="t('网络设置')" @toggle="onNetworkSettingsToggle">
@@ -985,11 +976,10 @@ onActivated(() => {
   .mn-control-description { margin-top: 6px; }
   .mn-setup-action { margin-block: 10px 0; }
 }
-.mn-facts-heading { display: flex; align-items: center; justify-content: space-between; }
-.mn-facts-heading h3 { font-size: 1rem; font-weight: 600; }
-.mn-control-refresh { min-height: 48px; padding-inline: 12px; color: var(--mn-ink-soft); }
+#mn-runtime-details { scroll-margin-top: 72px; }
+.mn-control-refresh { justify-content: flex-start; min-height: 48px; }
 .mn-control-refresh[aria-disabled="true"] { cursor: wait; }
-.mn-control-metrics { --metric-size: clamp(1.25rem, 5vw, 1.65rem); display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 12px; margin: 16px 0 30px; }
+.mn-control-metrics { --metric-size: clamp(1.25rem, 5vw, 1.65rem); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0 30px; }
 .mn-control-metrics > div { display: flex; flex-direction: column-reverse; justify-content: end; min-width: 0; gap: 4px; }
 .mn-control-metrics dt { flex: 1; color: var(--mn-ink-muted); font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
 .mn-control-metrics dd { margin: 0; min-height: calc(1.35 * var(--metric-size)); font-size: var(--metric-size); font-weight: 550; line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -1003,9 +993,8 @@ onActivated(() => {
 .mn-control-notice p { margin: 8px 0 0; line-height: 1.75; overflow-wrap: anywhere; }
 .mn-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .mn-home-workspace { scroll-margin-top: 16px; margin: 16px 0 12px; padding-bottom: 16px; border-bottom: 1px solid var(--mn-border); }
-.mn-home-workspace:focus { outline: none; }
 .mn-control-destinations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
-.mn-control-destinations > button, .mn-dashboard-open :deep(.mn-button__content) {
+.mn-control-destinations > button:not(.mn-control-refresh), .mn-dashboard-open :deep(.mn-button__content) {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 12px;
@@ -1030,11 +1019,13 @@ onActivated(() => {
 .mn-control-destinations > button:hover { color: var(--mn-primary-strong); }
 .mn-control-destinations > button:focus-visible { outline: 2px solid var(--mn-focus); outline-offset: 3px; }
 .mn-dashboard-open { width: 100%; color: var(--mn-primary-strong); }
-.mn-dashboard-hint { margin: 0; color: var(--mn-ink-muted); font-size: .8125rem; }
+@media (min-width: 640px) {
+  .mn-dashboard-open { display: none; }
+}
 .mn-dashboard-error { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--mn-danger); font-size: 13px; }
 .mn-dashboard-error p { flex: 1 1 240px; margin: 0; }
 .mn-dashboard-error > button { padding-inline: 0; }
-.mn-service-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin: 0; padding: 8px 0; }
+.mn-service-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin: 0; padding: 8px 0; }
 .mn-service-facts > div { min-width: 0; }
 .mn-service-facts dt { color: var(--mn-ink-muted); font-size: 12px; overflow-wrap: anywhere; }
 .mn-service-facts dd { margin: 6px 0 0; color: var(--mn-ink); font-size: 14px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
@@ -1043,7 +1034,13 @@ onActivated(() => {
   .mn-control-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 }
 @media (max-width: 639px) {
-  .mn-control-destinations { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .mn-control-destinations { gap: 12px; }
+  .mn-control-metrics { --metric-size: 1.05rem; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mn-control-metrics > div:first-child { grid-column: 1 / -1; }
+  .mn-control-destinations > button:not(.mn-control-refresh) { gap: 6px; }
+  .mn-control-refresh { white-space: normal; }
+  .mn-control-refresh :deep(.mn-button__content) { flex-wrap: wrap; }
+  .mn-control-refresh:lang(ru) :deep(svg), .mn-control-destinations:lang(ru) > button > svg:first-child { display: none; }
 }
 @media (forced-colors: active) {
   .mn-control-power, .mn-control-destinations > button { border: 1px solid ButtonText; }

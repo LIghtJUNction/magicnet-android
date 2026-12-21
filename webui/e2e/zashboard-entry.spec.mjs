@@ -70,10 +70,10 @@ test("overview opens a configured local Zashboard and keeps common destinations 
   const commands = await page.evaluate(() => window.__dashboardFixture.commands);
   expect(commands.some(value => value.includes("api groups"))).toBe(false);
   expect(commands.find(value => value.includes("am start"))).toContain("#/setup?hostname=127.0.0.1&port=9090");
-  if (!compactToolbar) {
-    await open.click();
-    await expect.poll(() => page.evaluate(() => window.__dashboardFixture.commands.filter(value => value.includes("am start")).length)).toBe(2);
-  }
+  if (!compactToolbar) await expect(open).toBeHidden();
+  await page.locator(".mn-detail-link").click();
+  await expect(page.locator("#mn-runtime-details .mn-control-metrics")).toBeVisible();
+  await expect(page.locator("#mn-runtime-details > summary")).toBeFocused();
   for (const [tab, selector] of [["subs", ".page-surface[data-page='subs']"],
     ["proxies", ".page-surface[data-page='proxies']"],
     ["health", ".page-surface[data-page='health']"], ["webui", ".page-surface[data-page='webui']"]]) {
@@ -91,11 +91,16 @@ test("missing panel gives a repair path and network failure is prominent", async
     Object.assign(state.connectivity, { status: "offline", warning: true, reason: "upstream_unavailable" });
   });
   await expect(page.getByRole("heading", { name: "连接需要处理", exact: true })).toBeVisible();
-  await page.locator(".mn-dashboard-open").click();
-  await expect(page.locator(".mn-dashboard-error")).toContainText("Zashboard 文件缺失");
+  if (page.viewportSize().width <= 639) {
+    await page.locator(".mn-dashboard-open").click();
+    await expect(page.locator(".mn-dashboard-error")).toContainText("Zashboard 文件缺失");
+    await page.getByRole("button", { name: "面板设置与修复", exact: true }).click();
+  } else {
+    await page.locator(".mn-dashboard-global").click();
+  }
   expect(await page.evaluate(() => window.__dashboardFixture.commands.some(value => value.includes("am start")))).toBe(false);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath("overview-recovery.png"), fullPage: true });
-  await page.getByRole("button", { name: "面板设置与修复", exact: true }).click();
   await expect(page.locator(".mn-panel-launch-error")).toContainText("Zashboard 文件缺失");
   await page.locator(".mn-panel-launch-error").getByRole("button", { name: "安装与修复", exact: true }).click();
   await expect(page.locator(".mn-panel-maintenance")).toHaveAttribute("open", "");

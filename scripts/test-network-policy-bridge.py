@@ -8,12 +8,48 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 STUBS = {
-    "android/content/Context.java": "package android.content; public class Context {}",
+    "android/content/Context.java": """package android.content;
+public class Context {
+ public android.content.pm.PackageManager getPackageManager() {
+  return new android.content.pm.PackageManager();
+ }
+}
+""",
+    "android/content/pm/PackageItemInfo.java": """package android.content.pm;
+public class PackageItemInfo {
+ public String packageName;
+ public CharSequence loadLabel(PackageManager pm) {
+  if (packageName.endsWith(".old")) throw new IllegalStateException();
+  return "Mail";
+ }
+}
+""",
+    "android/content/pm/ApplicationInfo.java": """package android.content.pm;
+public class ApplicationInfo extends PackageItemInfo {
+ public static final int FLAG_SYSTEM=1, FLAG_UPDATED_SYSTEM_APP=128;
+ public int flags;
+ ApplicationInfo(String name, int flags) { this.packageName=name; this.flags=flags; }
+}
+""",
+    "android/content/pm/PackageManager.java": """package android.content.pm;
+public class PackageManager {
+ public java.util.List<ApplicationInfo> getInstalledApplications(int flags) {
+  if (flags != 0) throw new AssertionError();
+  return java.util.Arrays.asList(
+    new ApplicationInfo("com.android.thirdparty", 4),
+    new ApplicationInfo("example.system", 1),
+    new ApplicationInfo("example.old", 128),
+    new ApplicationInfo("example.both", 129),
+    new ApplicationInfo("invalid name", 0));
+ }
+}
+""",
     "android/os/Looper.java": """package android.os;
 public class Looper {
  public static Looper current;
  public static Looper myLooper() { return current; }
  public static void prepare() { current=new Looper(); }
+ public static void prepareMainLooper() { prepare(); }
 }
 """,
     "android/app/ActivityThread.java": """package android.app;
@@ -523,6 +559,7 @@ class BridgeTests(unittest.TestCase):
         cls.addClassCleanup(cls.temp.cleanup)
         cls.root = Path(cls.temp.name)
         sources = [ROOT / "crates/magicnet-cli/android/NetworkPolicyBridge.java"]
+        sources.append(ROOT / "crates/magicnet-cli/android/AppCatalogBridge.java")
         for name, content in {**STUBS, "io/github/magicnet/BridgeTest.java": HARNESS}.items():
             source = cls.root / name
             source.parent.mkdir(parents=True, exist_ok=True)
@@ -536,6 +573,18 @@ class BridgeTests(unittest.TestCase):
                                  "io.github.magicnet.BridgeTest", name, *args],
                                 check=True, capture_output=True, text=True, timeout=15)
         return json.loads(result.stdout)
+
+    def test_app_catalog_uses_flags_for_builtin_and_updated_system_apps(self):
+        result = subprocess.run(["java", "-cp", str(self.root), "io.github.magicnet.AppCatalogBridge"],
+                                check=True, capture_output=True, text=True, timeout=15)
+        self.assertEqual(json.loads(result.stdout), {
+            "schema": 1, "scope": "owner_user", "packages": [
+                {"packageName": "com.android.thirdparty", "appLabel": "Mail", "isSystem": False},
+                {"packageName": "example.system", "appLabel": "Mail", "isSystem": True},
+                {"packageName": "example.old", "appLabel": "example.old", "isSystem": True},
+                {"packageName": "example.both", "appLabel": "Mail", "isSystem": True},
+            ],
+        })
 
     def test_inspect_remains_read_only(self):
         self.assertTrue(self.scenario("readonly")["repair_supported"])

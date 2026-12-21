@@ -24,20 +24,58 @@ pub(crate) fn inspect(app: &App) -> Result<Value, &'static str> {
     if output.timed_out || output.truncated || !output.status.is_some_and(|s| s.success()) {
         return Err("app.catalog_unavailable");
     }
-    let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| "app.catalog_invalid")?;
+    parse_catalog(&output.stdout)
+}
+
+fn parse_catalog(bytes: &[u8]) -> Result<Value, &'static str> {
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| "app.catalog_invalid")?;
     if value["schema"] != 1
         || value["scope"] != "owner_user"
         || !value["packages"].as_array().is_some_and(|items| {
             items.len() <= 4096
                 && items.iter().all(|item| {
-                    item["packageName"]
+                    item.as_object().is_some_and(|fields| {
+                        fields.keys().all(|key| {
+                            matches!(key.as_str(), "packageName" | "appLabel" | "isSystem")
+                        })
+                    }) && item["packageName"]
                         .as_str()
                         .is_some_and(crate::rules::valid_package_name)
                         && item["appLabel"].as_str().is_some_and(|s| s.len() <= 1024)
+                        && item.get("isSystem").is_none_or(Value::is_boolean)
                 })
         })
     {
         return Err("app.catalog_invalid");
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_catalog;
+    use serde_json::json;
+
+    #[test]
+    fn keeps_system_flags_and_supports_an_older_bridge_without_them() {
+        let mut data = json!({"schema":1,"scope":"owner_user","packages":[
+            {"packageName":"com.example.one","appLabel":"one","isSystem":true},
+            {"packageName":"com.example.two","appLabel":"two","isSystem":false},
+            {"packageName":"com.example.old","appLabel":"old"}
+        ]});
+        assert_eq!(parse_catalog(data.to_string().as_bytes()).unwrap(), data);
+        for invalid in [json!("false"), json!(1), json!(null)] {
+            data["packages"][0]["isSystem"] = invalid;
+            assert_eq!(
+                parse_catalog(data.to_string().as_bytes()),
+                Err("app.catalog_invalid")
+            );
+        }
+        data["packages"][0]["isSystem"] = json!(true);
+        data["packages"][0]["uid"] = json!(10001);
+        assert_eq!(
+            parse_catalog(data.to_string().as_bytes()),
+            Err("app.catalog_invalid")
+        );
+    }
 }

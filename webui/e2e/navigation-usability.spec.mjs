@@ -72,7 +72,7 @@ test("application search is immediately reachable and route details remain avail
     } };
   });
   await page.goto("/#/apps", { waitUntil: "networkidle" });
-  const search = page.getByPlaceholder("搜索已安装应用包名", { exact: true });
+  const search = page.getByPlaceholder("搜索应用名或包名", { exact: true });
   await expect(search).toBeVisible();
   const dock = page.locator(".mobile-nav");
   if (page.viewportSize().width <= 430) {

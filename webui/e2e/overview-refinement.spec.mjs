@@ -63,13 +63,14 @@ for (const theme of ["light", "dark"]) {
       state.subscriptionReadStatus = "ready";
     });
     const rssMetric = page.locator(".mn-control-metrics > div").filter({ hasText: "内核内存（RSS）" });
-    await expect(page.locator(".mn-control-metrics")).toBeVisible();
+    await expect(page.locator(".mn-control-metrics")).toBeHidden();
     await expect(rssMetric).toHaveCount(1);
     await expect(rssMetric.locator("dd")).toHaveText(/^128\.0\s*MiB$/);
     await expect(page.locator(".mn-service-facts")).toBeHidden();
     await page.locator(".mn-section-disclosure > summary").filter({ hasText: "运行详情" }).click();
+    await expect(page.locator(".mn-control-metrics")).toBeVisible();
     await expect(page.locator(".mn-service-facts")).toBeVisible();
-    await expect(page.locator(".mn-service-facts dt")).toHaveText(["sing-box", "服务检查", "实际模式"]);
+    await expect(page.locator(".mn-service-facts dt")).toHaveText(["sing-box", "服务检查"]);
     await expect(page.locator(".mn-service-facts dd").first()).toHaveText("进程存在");
     await expect(rssMetric.locator("dd")).toHaveText(/^128\.0\s*MiB$/);
     await fit(page);

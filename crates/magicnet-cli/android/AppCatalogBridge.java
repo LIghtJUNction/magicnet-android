@@ -1,9 +1,10 @@
 package io.github.magicnet;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
 
-/** Read-only application names for an explicitly requested private inspector. */
+/** Read-only application names and system provenance for an explicitly requested private inspector. */
 public final class AppCatalogBridge {
     private AppCatalogBridge() {}
 
@@ -33,6 +34,9 @@ public final class AppCatalogBridge {
             Object raw = pm.getMethod("getInstalledApplications", int.class).invoke(manager, 0);
             if (!(raw instanceof List) || ((List<?>) raw).size() > 4096) throw new IllegalStateException();
             Class<?> info = Class.forName("android.content.pm.ApplicationInfo");
+            Field flags = info.getField("flags");
+            int systemMask = info.getField("FLAG_SYSTEM").getInt(null)
+                    | info.getField("FLAG_UPDATED_SYSTEM_APP").getInt(null);
             Method label = Class.forName("android.content.pm.PackageItemInfo").getMethod("loadLabel", pm);
             StringBuilder out = new StringBuilder("{\"schema\":1,\"scope\":\"owner_user\",\"packages\":[");
             boolean first = true;
@@ -45,7 +49,10 @@ public final class AppCatalogBridge {
                 if (title.length() > 256) title = title.substring(0, 256);
                 if (!first) out.append(',');
                 first = false;
-                out.append("{\"packageName\":").append(quote(name)).append(",\"appLabel\":").append(quote(title)).append('}');
+                boolean system = (flags.getInt(item) & systemMask) != 0;
+                out.append("{\"packageName\":").append(quote(name))
+                        .append(",\"appLabel\":").append(quote(title))
+                        .append(",\"isSystem\":").append(system).append('}');
             }
             out.append("]}");
             if (out.toString().getBytes("UTF-8").length > 512 * 1024) throw new IllegalStateException();

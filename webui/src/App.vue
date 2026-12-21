@@ -52,7 +52,6 @@ import { createRecoverablePage, prefetchPage, preparePage } from "@/lib/recovera
 
 type TabKey = "control" | "tailscale" | "about" | "config" | "apps" | "proxies" | "block" | "chain" | "subs" | "tools" | "health" | "terminal" | "webui" | "output";
 type WorkspaceKey = "run" | "route" | "configure" | "diagnose";
-type OnboardingPreference = "dismissed" | "completed";
 
 type TabDefinition = {
   key: TabKey;
@@ -68,7 +67,6 @@ type WorkspaceDefinition = {
   label: string;
 };
 
-const ONBOARDING_STORAGE_KEY = "magicnet.webui.onboarding.v1";
 /** The palette is opened on demand; keep it off the first-load critical path. */
 const CommandPalette = defineAsyncComponent(() => import("@/components/CommandPalette.vue"));
 const MobileWorkspaceSheet = defineAsyncComponent(() => import("@/components/MobileWorkspaceSheet.vue"));
@@ -392,26 +390,6 @@ function syncTabFromLocation(): void {
   if (tab) setTab(tab, { updateLocation: false });
 }
 
-function readOnboardingPreference(): OnboardingPreference | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const stored = window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
-    if (stored === "dismissed" || stored === "completed") return stored;
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function persistOnboardingPreference(value: OnboardingPreference): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(ONBOARDING_STORAGE_KEY, value);
-  } catch {
-    // Ignore storage failures; the dialog remains usable for the current session.
-  }
-}
-
 function restoreOnboardingTriggerFocus(): void {
   const trigger = onboardingTrigger.value;
   onboardingTrigger.value = null;
@@ -434,16 +412,15 @@ async function requestOnboarding(event?: MouseEvent): Promise<void> {
   launchOnboarding(trigger);
 }
 
-function closeOnboarding(preference: OnboardingPreference = "dismissed"): void {
+function closeOnboarding(): void {
   if (!showOnboarding.value) return;
-  persistOnboardingPreference(preference);
   showOnboarding.value = false;
   restoreOnboardingTriggerFocus();
 }
 
 function handleOnboardingSubmit(value: string): void {
   setPendingSubscriptionDraft(value);
-  closeOnboarding("completed");
+  closeOnboarding();
   setTab("subs");
 }
 
@@ -589,17 +566,7 @@ onMounted(() => {
   void document.fonts.ready.then(scheduleNavigationReveal);
   void initialReads.then(scheduleNavigationReveal);
   window.addEventListener("resize", scheduleNavigationReveal);
-  if (state.hasKsu && !readOnboardingPreference()) {
-    void initialReads.then(([serviceObserved, subscriptionsObserved]) => {
-      if (!serviceObserved || !subscriptionsObserved || activeTab.value !== "control" ||
-        state.runtime.singBoxState !== "stopped" || state.subscriptionReadStatus !== "ready" ||
-        state.subscriptions.configuredCount > 0 || state.subscriptions.cacheCount > 0 ||
-        state.busy || state.queueDepth > 0 || showOnboarding.value || showPalette.value ||
-        showUtilityMenu.value || showMobilePages.value || state.issueReporter.open ||
-        readOnboardingPreference() || document.activeElement?.closest("input, textarea, [contenteditable='true']")) return;
-      launchOnboarding();
-    });
-  }
+  // The overview offers setup inline. Never cover the controls when startup reads finish.
   const warm = () => {
     prefetchTab("proxies");
     prefetchTab("subs");

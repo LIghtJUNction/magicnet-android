@@ -26,6 +26,15 @@ const safeReportCopied = ref(false);
 const selectedPackages = ref<string[]>([]);
 const selectedNames = computed(() => new Set(selectedPackages.value));
 const packageFilter = ref<"all" | "selected" | "unlisted" | AppTarget>("all");
+type AppKind = "user" | "system" | "all";
+const preferredKind = ref<AppKind>("user");
+const hasAppKinds = computed(() => state.packages.some(app => typeof app.isSystem === "boolean"));
+const appKind = computed(() => hasAppKinds.value ? preferredKind.value : "all");
+const kindOptions = computed(() => [
+  { key: "user", label: t("用户应用") },
+  { key: "system", label: t("系统应用") },
+  { key: "all", label: t("全部应用") },
+] as const);
 const catalogList = ref<HTMLElement | null>(null);
 const catalogReadFailed = ref(false);
 const expandedPackage = ref("");
@@ -63,11 +72,13 @@ const installedNames = computed(() => new Set(state.packages.map((item) => item.
 
 const matchingPackages = computed(() => {
   const query = state.packageQuery.trim().toLowerCase();
+  const kind = appKind.value;
   const filter = packageFilter.value;
   const include = filter === "all" || filter === "unlisted" ? null
     : filter === "selected" ? selectedNames.value
     : new Set(state.appPolicy[filter]);
   return state.packages.filter((item) => {
+    if (kind !== "all" && item.isSystem !== (kind === "system")) return false;
     if (include && !include.has(item.packageName)) return false;
     if (filter === "unlisted" && assignedPolicies.value.has(item.packageName)) return false;
     if (!query) return true;
@@ -83,7 +94,7 @@ const allVisibleSelected = computed(() => (
   && selectedVisibleCount.value === visiblePackageNames.value.length
 ));
 
-watch([() => state.packageQuery, () => state.appPolicy.mode, packageFilter], () => {
+watch([() => state.packageQuery, () => state.appPolicy.mode, packageFilter, appKind], () => {
   expandedPackage.value = "";
   packageLimit.value = 40;
   if (catalogList.value) catalogList.value.scrollTop = 0;
@@ -488,12 +499,12 @@ onMounted(() => {
 
 <template>
   <div class="apps-page grid gap-4">
-    <PageHeader :overline="t('应用策略')" :title="t('应用名单')">
+    <PageHeader :title="t('应用名单')">
       <div class="flex flex-wrap gap-2">
-        <Button variant="ghost" size="icon" :aria-label="t('读取名单')" :title="t('读取名单')" :loading="isRunning('refresh-apps')" @click="withAction('refresh-apps', () => refreshApps())"><RefreshCw :size="18" aria-hidden="true" /></Button>
         <details class="config-action-menu">
           <summary>{{ t('更多') }}</summary>
           <div>
+        <Button variant="outline" :loading="isRunning('refresh-apps')" @click="withAction('refresh-apps', () => refreshApps())"><RefreshCw :size="18" aria-hidden="true" />{{ t('读取名单') }}</Button>
         <Button variant="outline" :loading="isRunning('copy-app-policy-report')" @click="withAction('copy-app-policy-report', copyAppPolicyReport)"><Copy :size="17" />{{ appReportCopied ? t('已复制快照') : t('复制完整快照') }}</Button>
         <Button variant="outline" :loading="isRunning('copy-app-policy-safe-report')" @click="withAction('copy-app-policy-safe-report', copyAppPolicySafeReport)"><Copy :size="17" />{{ safeReportCopied ? t('已复制摘要') : t('复制隐私摘要') }}</Button>
         <Button :loading="isRunning('apply-recommended-bypass')" :disabled="availableRecommendedBypass.length === 0" @click="requestRecommendedBypass"><ShieldCheck :size="17" />{{ t('应用推荐名单') }}</Button>
@@ -651,11 +662,18 @@ onMounted(() => {
 
     <section class="apps-catalog-workspace">
       <Card class="apps-catalog-surface grid gap-3">
-        <SearchField v-model="state.packageQuery" :placeholder="t('搜索已安装应用包名')" @keyup.enter="searchPackages()" />
+        <div v-if="hasAppKinds" class="apps-kinds" role="group" :aria-label="t('应用类型')">
+          <button v-for="kind in kindOptions" :key="kind.key" type="button"
+            :aria-pressed="appKind === kind.key" @click="preferredKind = kind.key">
+            {{ kind.label }}
+          </button>
+        </div>
+        <p v-else-if="state.packages.length" class="apps-catalog-note">{{ t('未读取到应用类型，已显示全部应用。') }}</p>
+        <SearchField v-model="state.packageQuery" :placeholder="t('搜索应用名或包名')" @keyup.enter="searchPackages()" />
         <div class="apps-search-controls">
           <div class="apps-filter-summary">
             <select v-model="packageFilter" :aria-label="t('筛选应用')" :class="{ 'has-filter': packageFilter !== 'all' }">
-              <option value="all">{{ t('全部应用') }}</option>
+              <option value="all">{{ t('所有策略') }}</option>
               <option value="proxy">{{ t('代理') }}</option>
               <option value="direct">{{ t('直连') }}</option>
               <option value="bypass">{{ t('绕过') }}</option>
@@ -672,6 +690,7 @@ onMounted(() => {
             <RefreshCw :size="17" aria-hidden="true" />
           </Button>
         </div>
+        <p v-if="catalogReadFailed && state.packages.length && !isRunning('search-packages')" role="alert" class="apps-catalog-note">{{ t('刷新失败，仍显示上次的应用列表。') }}</p>
         <div ref="catalogList" class="apps-catalog-list grid gap-2 sm:max-h-[32rem] sm:overflow-auto">
           <div v-for="app in filteredPackages" :key="app.packageName" class="apps-catalog-row">
             <label class="apps-catalog-label flex min-h-12 min-w-0 cursor-pointer items-center gap-2">
@@ -682,16 +701,21 @@ onMounted(() => {
                 :aria-label="t('选择 {value}', { value: app.packageName })"
                 @change="togglePackageSelection(app.packageName)"
               >
-              <span class="min-w-0 break-all text-sm text-[var(--mn-ink-soft)]">{{ app.appLabel }}<small v-if="app.appLabel !== app.packageName" class="block text-[var(--mn-ink-muted)]">{{ app.packageName }}</small></span>
+              <span class="min-w-0 break-all text-sm text-[var(--mn-ink-soft)]">
+                {{ app.appLabel }}
+                <small v-if="appKind === 'all' && hasAppKinds" class="apps-type-label">{{ app.isSystem === true ? t('系统应用') : app.isSystem === false ? t('用户应用') : t('未分类') }}</small>
+                <small v-if="app.appLabel !== app.packageName" class="block text-[var(--mn-ink-muted)]">{{ app.packageName }}</small>
+              </span>
             </label>
             <button
               type="button"
               class="apps-policy-choice"
               :aria-expanded="expandedPackage === app.packageName"
-              :aria-label="[app.appLabel, t('应用策略'), assignedPolicies.get(app.packageName)].filter(Boolean).join(' · ')"
+              :aria-label="[app.appLabel, t('应用策略'), assignedPolicies.get(app.packageName) || t('默认')].filter(Boolean).join(' · ')"
               @click="expandedPackage = expandedPackage === app.packageName ? '' : app.packageName"
             >
               <span v-if="assignedPolicies.has(app.packageName)">{{ assignedPolicies.get(app.packageName) }}</span>
+              <span v-else class="apps-default">{{ t('默认') }}</span>
               <ChevronDown :size="17" aria-hidden="true" />
             </button>
             <div v-if="expandedPackage === app.packageName" class="apps-targets">
@@ -701,9 +725,9 @@ onMounted(() => {
             </div>
           </div>
           <div v-if="!filteredPackages.length && (state.packages.length || (!catalogReadFailed && !isRunning('search-packages')))" class="mn-empty">
-            <template v-if="state.packageQuery.trim() || packageFilter !== 'all'">
+            <template v-if="state.packageQuery.trim() || packageFilter !== 'all' || appKind !== 'all'">
               <p>{{ t('没有匹配的应用。') }}</p>
-              <Button variant="ghost" @click="state.packageQuery = ''; packageFilter = 'all'">{{ t('清除过滤') }}</Button>
+              <Button variant="ghost" @click="state.packageQuery = ''; packageFilter = 'all'; preferredKind = 'all'">{{ t('清除过滤') }}</Button>
             </template>
             <template v-else>{{ t('暂无应用，点“刷新应用”读取。') }}</template>
           </div>
@@ -729,7 +753,7 @@ onMounted(() => {
       </div>
     </section>
 
-      <details class="mn-disclosure">
+      <details v-if="availableRecommendedBypass.length" class="mn-disclosure">
         <summary>{{ t('推荐绕过') }}</summary>
       <Card class="grid gap-3">
         <div class="flex items-start justify-between gap-3">
@@ -741,8 +765,7 @@ onMounted(() => {
         </div>
         <div class="flex max-h-64 flex-wrap gap-2 overflow-auto">
           <span v-for="pkg in availableRecommendedBypass" :key="pkg" class="mn-tag text-[var(--mn-ink-soft)]">{{ pkg }}</span>
-          <em v-if="!availableRecommendedBypass.length" class="mn-empty">{{ t('推荐项已在名单中，或当前设备未读取到匹配应用。') }}</em>
-        </div>
+          </div>
       </Card>
       </details>
 
@@ -780,7 +803,7 @@ onMounted(() => {
 
 
 
-    <details class="mn-disclosure apps-recycle" :open="recycledBypass.length > 0">
+    <details v-if="recycledBypass.length" class="mn-disclosure apps-recycle" open>
       <summary>{{ t('Bypass 回收站') }}<span>{{ recycledBypass.length }}</span></summary>
     <Card class="apps-recycle-body grid gap-3">
       <div class="flex items-center justify-between gap-3">
@@ -803,7 +826,6 @@ onMounted(() => {
           {{ pkg }}
           <template #icon><RotateCcw :size="14" /></template>
         </RemovableTag>
-        <em v-if="!recycledBypass.length" class="mn-empty">{{ t('回收站为空') }}</em>
       </div>
     </Card>
     </details>
@@ -820,6 +842,36 @@ onMounted(() => {
 @media (forced-colors: active) {
   .apps-policy-surface button[aria-pressed="true"] { outline: 2px solid Highlight; }
 }
+.apps-kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 4px;
+  margin-bottom: 6px;
+  border-radius: var(--mn-radius-md);
+  background: var(--mn-surface-sunken);
+}
+.apps-kinds button {
+  min-height: 48px;
+  border-radius: calc(var(--mn-radius-md) - 3px);
+  color: var(--mn-ink-muted);
+  padding: 6px 4px;
+  font-size: .875rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.apps-kinds button[aria-pressed="true"] {
+  background: var(--mn-surface-raised);
+  color: var(--mn-primary-strong);
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgb(0 0 0 / .09);
+}
+.apps-kinds button:focus-visible { outline: 2px solid var(--mn-focus); outline-offset: 1px; }
+@media (forced-colors: active) {
+  .apps-kinds button[aria-pressed="true"] { border: 2px solid Highlight; }
+}
+.apps-type-label { margin-inline-start: .5em; color: var(--mn-ink-muted); }
+.apps-catalog-note { margin: 0; font-size: .8125rem; color: var(--mn-ink-muted); }
 .apps-search-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 48px;
@@ -912,7 +964,9 @@ onMounted(() => {
   }
   .apps-catalog-label input:checked::after { transform: rotate(45deg) scale(1); }
 }
-.apps-policy-choice { justify-content: flex-end; padding-inline-end: 4px; }
+.apps-policy-choice { justify-content: flex-end; padding-inline-end: 4px; max-width: 9em; }
+.apps-policy-choice span { min-width: 0; }
+.apps-default { font-size: .8125rem; }
 .apps-policy-choice svg, .apps-mode > summary svg { flex: none; }
 .apps-targets { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 @media (prefers-reduced-motion: no-preference) {
@@ -936,7 +990,7 @@ onMounted(() => {
 .apps-policy-list > summary h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .apps-policy-count { flex: 0 0 auto; color: var(--mn-ink-muted); font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
-  .apps-page { min-width: 0; gap: 24px; }
+  .apps-page { min-width: 0; gap: 12px; }
   .apps-page > :deep(.mn-page-header) { gap: 12px; }
   .apps-page > :deep(.mn-page-header .mn-page-actions) { margin-inline-start: auto; }
   .apps-page > :deep(.mn-page-header .mn-page-actions > div) { width: 100%; flex-wrap: wrap; gap: 6px; }
@@ -967,7 +1021,8 @@ onMounted(() => {
   .apps-batch-actions > button:first-child :deep(.mn-button__content) { flex-wrap: nowrap; gap: 6px; }
   .apps-batch-actions > button:first-child :deep(svg) { flex-shrink: 0; }
   .apps-catalog-list { gap: 0; }
-  .apps-catalog-row { gap: 6px; min-width: 0; padding-block: 14px; }
+  .apps-catalog-row { gap: 6px; min-width: 0; padding-block: 8px; }
+  .apps-policy-choice { max-width: 32vw; gap: 4px; }
   .apps-catalog-label { gap: 12px; align-items: center; min-height: 44px; }
   .apps-catalog-label > span { font-weight: 500; line-height: 1.5; word-break: normal; overflow-wrap: anywhere; }
   .apps-catalog-label small { margin-top: 4px; font-size: .75rem; font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }

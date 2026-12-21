@@ -79,7 +79,7 @@ export type PackageInfo = {
   versionName: string;
   versionCode: number;
   appLabel: string;
-  isSystem: boolean;
+  isSystem: boolean | null;
   uid: number;
 };
 

@@ -1,4 +1,5 @@
 export default {
+  "点上方开关启动服务": ["Tap the power button to start", "Нажмите кнопку питания для запуска"],
   "测速匹配项": ["Test matches", "Проверить найденные"],
   "仅测试前 16 个匹配节点。": ["Tests only the first 16 matching nodes.", "Проверяются только первые 16 найденных узлов."],
   "连接需要处理": ["Connection needs attention", "Подключение требует внимания"],
