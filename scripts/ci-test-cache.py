@@ -59,7 +59,7 @@ SCOPES = {
     "webui": ("webui", "src", "scripts", "installer", ".github", "kam.toml"),
     "singbox": (
         "sing-box", "sing-box.version", "scripts/build-sing-box.sh", ".gitmodules",
-        "scripts/fixtures/magicnet_rebind_test.go",
+        "scripts/fixtures/magicnet_rebind_test.go", "scripts/test-singbox-ebpf.sh",
     ),
 }
 COMMON = (

@@ -28,6 +28,11 @@ PY
         go test -count=1 -mod=readonly -overlay="$test_root/rebind.json" \
         -tags with_ebpf,with_tailscale,with_clash_api,with_lx_probe \
         ./experimental/clashapi ./protocol/tailscale
+    # The vendored device has no native prefix. Magicsock expects eight
+    # writable bytes on every datagram, including direct UDP after rebind.
+    CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off \
+        go test -count=1 -mod=readonly -tags with_tailscale \
+        -run '^TestTailscaleBind' github.com/sagernet/wireguard-go/device
     package_index=0
     for package in ./common/ebpf ./protocol/ebpf ./include ./option; do
         package_index=$((package_index + 1))
