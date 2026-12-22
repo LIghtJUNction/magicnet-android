@@ -2,6 +2,7 @@
 import { t } from "@/i18n";
 import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import Button from "@/components/ui/Button.vue";
+import SsmcpProjectNote from "@/components/SsmcpProjectNote.vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import { trapFocusWithin } from "@/lib/focus";
 import { useDialogViewport } from "@/composables/useDialogViewport";
@@ -70,6 +71,7 @@ onUnmounted(() => {
           <Button variant="ghost" @click="emit('dismiss')">{{ t("取消") }}</Button>
           <Button :disabled="!value.trim()" @click="submit">{{ t("打开订阅") }}</Button>
         </div>
+        <SsmcpProjectNote class="mt-4" />
       </div>
     </section>
   </div>

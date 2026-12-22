@@ -36,6 +36,7 @@ import { MAGICNET_LOGO_URL } from "@/branding";
 import IssueReporterDialog from "@/components/IssueReporterDialog.vue";
 import OnboardingDialog from "@/components/OnboardingDialog.vue";
 import OpenSourceSupportNote from "@/components/OpenSourceSupportNote.vue";
+import SsmcpProjectNote from "@/components/SsmcpProjectNote.vue";
 import type { PaletteItem } from "@/components/CommandPalette.vue";
 import { isPaletteShortcut } from "@/components/commandPalette";
 import Button from "@/components/ui/Button.vue";
@@ -847,6 +848,7 @@ onUnmounted(() => {
               <Search :size="18" aria-hidden="true" />{{ t('快速跳转') }}
             </Button>
           </div>
+          <SsmcpProjectNote class="mt-4" />
           <OpenSourceSupportNote />
         </div>
       </div>

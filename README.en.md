@@ -27,6 +27,12 @@ Switching uses a transaction with rollback and attempts to restore the previous 
 - **Honest status reporting.** TUN is judged by `magicnet0`. eBPF is judged by capability, cgroup and TC attachment state. If MagicNet can't confirm something, it says so instead of pretending all is well.
 - **Scriptable when you want it.** The WebUI and optional, authenticated MCP server reuse controlled CLI operations. MCP exposes a subset, including service control, configuration and subscriptions, app policies, node selection and testing, status diagnostics and backups—not every WebUI action. Use the MCP `tools/list` response as the available-tool reference.
 
+## Also by the MagicNet maintainer: SSMCP
+
+Want your AI assistant to work across devices? **[SSMCP (Secure Sharing MCP)](https://github.com/LIghtJUNction/ssmcp)** is a self-hostable MCP gateway and CLI. Connect selected files, commands and local MCP services to AI clients through explicitly authorized mounts. It is a separate, optional project.
+
+[Explore SSMCP on GitHub](https://github.com/LIghtJUNction/ssmcp) · [Quickstart](https://ssmcp.lmm.best/guide/en)
+
 ## Up and running in five minutes
 
 1. Download a module ZIP from [Releases](https://github.com/LIghtJUNction/MagicNet/releases), install it through Magisk, KernelSU or APatch, and reboot.

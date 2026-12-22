@@ -24,7 +24,16 @@
     ja: '購読が変更されました。設定を開き直してください。',
     ko: '구독이 변경되었습니다. 설정을 다시 여세요.'
   };
+  const ssmcpCopy = {
+    en: ['Open source from the same developer', 'Connect AI agents to devices', 'Share permitted files, commands, and MCP tools across devices, with self-hosted relay support.', 'Explore on GitHub'],
+    zh: ['同作者开源项目', '连接 AI 智能体与设备', '按授权共享跨设备文件、命令和 MCP 工具。支持自托管中继。', '在 GitHub 了解项目'],
+    'zh-TW': ['同作者開源專案', '連接 AI 智慧代理與裝置', '依權限共享跨裝置檔案、指令與 MCP 工具。支援自架中繼站。', '在 GitHub 了解專案'],
+    ru: ['Открытый проект того же автора', 'Подключайте ИИ-агентов к устройствам', 'Предоставляйте разрешённый доступ к файлам, командам и MCP-инструментам на разных устройствах. Поддерживаются собственные ретрансляторы.', 'Подробнее на GitHub'],
+    ja: ['同じ開発者のオープンソースプロジェクト', 'AI エージェントとデバイスを接続', '許可されたファイル、コマンド、MCP ツールをデバイス間で共有。セルフホストのリレーにも対応。', 'GitHub で詳しく見る'],
+    ko: ['같은 개발자의 오픈소스 프로젝트', 'AI 에이전트와 기기 연결', '허용된 파일, 명령, MCP 도구를 기기 간에 공유합니다. 자체 호스팅 릴레이도 지원합니다.', 'GitHub에서 자세히 보기']
+  };
   Object.keys(translations).forEach((key) => {
+    [translations[key].ssmcp_kicker, translations[key].ssmcp_title, translations[key].ssmcp_description, translations[key].ssmcp_cta] = ssmcpCopy[key];
     translations[key].help = help[key];
     translations[key].existing = conflict[key];
     translations[key].title = { en: 'Manage subscriptions', zh: '设置订阅', 'zh-TW': '設定訂閱', ru: 'Настройка подписок', ja: '購読の設定', ko: '구독 설정' }[key];

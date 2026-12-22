@@ -58,6 +58,12 @@
 
 **WebUI、CLI、MCP 三种用法。** WebUI 和 MCP 复用 CLI 的受控操作；MCP 提供部分功能，包括服务控制、配置与订阅、应用策略、节点选择与测速、状态诊断和备份，并不保证覆盖所有 WebUI 操作。可用工具以 MCP 的 `tools/list` 返回结果为准。私密数据通过临时文件传递，支持包默认脱敏。WebUI 首页有一张“流量星座”，实时画出 设备 → 数据面 → sing-box → 出口 这条链路上已经确认的状态；按 `Ctrl/⌘ + K` 或 `/` 可以快速跳到任意页面。
 
+## 同作者开源项目：SSMCP
+
+想让 AI 助手跨设备协作？**[SSMCP（Secure Sharing MCP）](https://github.com/LIghtJUNction/ssmcp)** 是可自托管的 MCP 网关与命令行工具。通过明确授权的挂载，将设备上的文件、命令与本地 MCP 服务连接到 AI 助手。它是独立项目，可以按需使用。
+
+[了解 SSMCP · GitHub](https://github.com/LIghtJUNction/ssmcp) · [快速上手](https://ssmcp.lmm.best/guide/zh)
+
 ## 五分钟上手
 
 > **从旧版本升级到 v1.6.2 的朋友请注意：这次需要手动安装一次。** 为了符合 KernelSU Modules 的限制，版本码迁移成了 `10602`。先备份配置，然后在 root 管理器里直接安装 `MagicNet-full.zip`——**不要先卸载**。详情见 [版本码迁移说明](docs/releases/v1.6.2.md)。

@@ -55,6 +55,16 @@ body[data-pending="true"] .next-arrow { display: none; }
 #status { margin-top: 12px; font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
 #status:empty { display: none; }
 #status[data-error="true"] { color: var(--error); }
+/* Independent project recommendation; never competes with the setup CTA. */
+.related-project { margin: 0 0 18px; }
+.related-project > a { display: flex; min-height: 44px; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; }
+.related-project > a:hover { background: var(--hover); }
+.related-copy { display: grid; flex: 1 1 280px; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
+.related-kicker { color: var(--muted); font-size: 11px; }
+.related-copy strong { font-size: 14px; font-weight: 600; }
+.related-description { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.related-cta { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 12px; font-weight: 560; }
+.related-cta svg { width: 14px; height: 14px; }
 footer { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-top: 24px; border-top: 1px solid var(--line); }
 .communities, .utilities { display: flex; align-items: center; gap: 10px; }
 .community { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; font-size: 13px; transition: background .2s, transform .2s; }

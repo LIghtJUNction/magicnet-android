@@ -47,6 +47,8 @@ try {
       assert.equal(await page.locator('#status').textContent(), '');
       assert.equal(await page.locator('#telegram').getAttribute('href'), 'https://t.me/magicnet_group');
       assert.equal(await page.locator('#discord').getAttribute('href'), 'https://discord.gg/asRwgK9FpA');
+      assert.equal(await page.locator('#ssmcp-project').getAttribute('href'), 'https://github.com/LIghtJUNction/ssmcp');
+      assert.ok(await page.locator('#ssmcp-project').isVisible());
       for (const element of await page.locator('a, button, textarea, select').all()) {
         if (!await element.isVisible()) continue;
         const box = await element.boundingBox();
@@ -64,9 +66,15 @@ try {
   const page = await context.newPage();
   await page.goto(`${fixture.origin}/#${fixture.token}`);
   await page.waitForFunction(() => !document.getElementById('save').disabled);
+  for (const [language, title] of [['en', 'Connect AI agents to devices'], ['zh', '连接 AI 智能体与设备'], ['zh-TW', '連接 AI 智慧代理與裝置'], ['ru', 'Подключайте ИИ-агентов к устройствам'], ['ja', 'AI エージェントとデバイスを接続'], ['ko', 'AI 에이전트와 기기 연결']]) {
+    await page.locator('#language').selectOption(language);
+    assert.equal(await page.locator('[data-i18n="ssmcp_title"]').textContent(), title);
+    for (const copy of await page.locator('#ssmcp-project [data-i18n]').all()) assert.ok((await copy.textContent()).trim());
+  }
+  await page.locator('#language').selectOption('zh');
   const value = 'https://feed.example.test/subscription';
   await page.locator('#subscription').fill(value);
-  for (const [selector, destination] of [['#telegram', 'https://t.me/magicnet_group'], ['#discord', 'https://discord.gg/asRwgK9FpA']]) {
+  for (const [selector, destination] of [['#telegram', 'https://t.me/magicnet_group'], ['#discord', 'https://discord.gg/asRwgK9FpA'], ['#ssmcp-project', 'https://github.com/LIghtJUNction/ssmcp']]) {
     let clicked = false;
     await context.route(destination + '**', async route => {
       clicked = true;
@@ -110,7 +118,7 @@ try {
   }
   await context.close();
   assert.deepEqual(errors, [], 'page emitted JavaScript or CSP errors');
-  console.log('Design contracts passed: eight layouts, illustration, minimal copy, accessible targets, both invite clicks and saved state.');
+  console.log('Design contracts passed: eight layouts, illustration, minimal copy, accessible targets, six SSMCP translations, three external link clicks and saved state.');
 } finally {
   if (browser) await browser.close();
   child.stdin.end(JSON.stringify({ op: 'close' }) + '\n');
