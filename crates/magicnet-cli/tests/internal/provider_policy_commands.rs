@@ -58,6 +58,9 @@ fn provider_policy_edits_are_rejected_before_intent_or_state_changes() {
     let app = fixture();
     let before = snapshot(&app.moddir);
     for command in [
+        "wireguard import-file fixture.conf",
+        "wireguard enable",
+        "wireguard disable",
         "dns set default",
         "dns apply",
         "route add-domain proxy added.example",
@@ -136,6 +139,7 @@ fn reads_and_independent_controls_remain_available_with_provider_config() {
         "route",
         "block",
         "block diff",
+        "wireguard status",
         "warp status",
         "network status",
         "sub config-source get",

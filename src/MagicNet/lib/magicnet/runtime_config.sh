@@ -212,11 +212,16 @@ magicnet_apply_runtime_config_unlocked() {
         return 0
     fi
     _runtime_rc=0
-    magicnet_ipset_lkm_prepare || true
     # Match startup ordering: user route/block materializers precede the
     # transparent inbound's sniff/DNS rules and per-app boundaries. Otherwise
     # apply detects a different ordering, restarts, and startup undoes it.
     _runtime_source=$(magicnet_singbox_config_source) || return 1
+    if [ "$_runtime_source" != provider ] &&
+        { [ -e "$MODDIR/.config/magicnet/wireguard-profile.json" ] ||
+            [ -L "$MODDIR/.config/magicnet/wireguard-profile.json" ]; }; then
+        magicnet_wireguard_validate_singbox || return 1
+    fi
+    magicnet_ipset_lkm_prepare || true
     if [ "$_runtime_source" = provider ]; then
         magicnet_singbox_apply_zashboard || _runtime_rc=1
         magicnet_transparent_apply_unlocked || _runtime_rc=1

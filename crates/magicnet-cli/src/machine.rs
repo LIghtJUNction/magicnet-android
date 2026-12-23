@@ -57,6 +57,7 @@ const MACHINE_COMMANDS: &[&str] = &[
     "wifi.status",
     "wifi.inspect",
     "hotspot.status",
+    "wireguard.status",
     "machine.capabilities",
     "tailscale.status",
     "override.status",
@@ -137,6 +138,12 @@ fn machine_value(app: &App, command: &[&str]) -> Result<Value, MachineError> {
             .map_err(|code| MachineError {
                 code,
                 message: "unable to inspect local Tailscale lifecycle state",
+            }),
+        ["wireguard", "status"] => crate::wireguard::status(app)
+            .map(|data| envelope("wireguard.status", data))
+            .map_err(|_| MachineError {
+                code: "wireguard.observation_failed",
+                message: "unable to inspect local WireGuard profile",
             }),
         ["override", rest @ ..] => override_value(app, rest),
         ["network-access", action @ ("status" | "inspect")] => Ok(envelope(
@@ -778,6 +785,30 @@ mod tests {
         fs::create_dir_all(root.join(".config/sing-box")).expect("create sing-box config");
         let app = App::for_test(root.clone());
         (root, app)
+    }
+
+    #[test]
+    fn wireguard_status_is_versioned_read_only_and_redacted() {
+        let app = crate::test_support::temp_app();
+        let value = machine_value(&app, &["wireguard", "status"]).unwrap();
+        assert_eq!(value["schema"], 1);
+        assert_eq!(value["command"], "wireguard.status");
+        assert_eq!(value["data"]["configured"], false);
+        assert_eq!(value["data"]["enabled"], false);
+        assert!(value["data"].get("effective").is_some());
+        assert!(capabilities_value()["data"]["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "wireguard.status"));
+        for action in ["enable", "disable", "import-file"] {
+            assert_eq!(
+                machine_value(&app, &["wireguard", action])
+                    .unwrap_err()
+                    .code,
+                "machine.unsupported_command"
+            );
+        }
     }
 
     #[test]

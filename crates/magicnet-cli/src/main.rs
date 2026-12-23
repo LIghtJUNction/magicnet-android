@@ -74,6 +74,7 @@ mod webui_api;
 mod webui_backup;
 mod webui_payload;
 mod wifi;
+mod wireguard;
 
 use std::env;
 

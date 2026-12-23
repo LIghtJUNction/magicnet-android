@@ -99,6 +99,12 @@ magicnet_materialize_singbox_runtime() {
         magicnet_startup_step overrides magicnet_override_materialize_unlocked || return $?
         return 0
     fi
+    # Check profile ownership before any MagicNet policy materializer can rewrite
+    # the current candidate. Provider-owned generations take the separate path.
+    if [ -e "$MODDIR/.config/magicnet/wireguard-profile.json" ] ||
+        [ -L "$MODDIR/.config/magicnet/wireguard-profile.json" ]; then
+        magicnet_startup_step wireguard-ownership magicnet_wireguard_validate_singbox || return $?
+    fi
     set -- \
         chain magicnet_singbox_chain_apply \
         transparent magicnet_singbox_apply_transparent_mode \
