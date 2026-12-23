@@ -73,7 +73,7 @@ test("advanced tools retain their native disclosure and keyboard access", async 
   await page.goto("/#/tools", { waitUntil: "networkidle" });
   const sections = page.locator(".tools-sections .tools-group > details");
   await expect(sections.locator(":scope > summary")).toHaveText([
-    "Play 商店联网修复", "UDP / IPv6", "DNS", "WARP 出站", "配置迁移", "MCP", "拓扑 / 路由",
+    "Play 商店联网修复", "UDP / IPv6", "DNS", "WireGuard / NordVPN", "WARP 出站", "配置迁移", "MCP", "拓扑 / 路由",
   ]);
   await expect(page.locator(".tools-sections .tools-group > details[open]")).toHaveCount(0);
   for (const section of await sections.all()) {
@@ -85,6 +85,53 @@ test("advanced tools retain their native disclosure and keyboard access", async 
     await summary.press("Enter");
     await expect(section).not.toHaveAttribute("open", "");
   }
+});
+
+test("local WireGuard file import is private and never activates until explicitly requested", async ({page}) => {
+  const fixtureKey = Buffer.alloc(32,7).toString("base64");
+  const profile = `[Interface]\nPrivateKey=${fixtureKey}\nAddress=10.1.2.3/32\n[Peer]\nPublicKey=${fixtureKey}\nEndpoint=192.0.2.1:51820\nAllowedIPs=0.0.0.0/0\n`;
+  await page.addInitScript(() => {
+    localStorage.setItem("magicnet.webui.onboarding.v1", "dismissed");
+    const fixture = window.__wg = { configured:0, enabled:0, imports:0, starts:0, removals:0, payload:"" };
+    window.ksu = { spawn(command, _args, _options, callbackName) {
+      setTimeout(() => {
+        const callback = window[callbackName];
+        let output = "";
+        if (command.includes("wireguard status")) output = `configured=${fixture.configured}\nenabled=${fixture.enabled}\n`;
+        else if (command.includes("webui payload create tmp") && command.includes("webui-wireguard-")) {
+          const basename = command.match(/webui-wireguard-[0-9]+-[0-9]+\.conf/)?.[0];
+          output = `/data/adb/modules/MagicNet/.cache/webui-payload/${basename}`;
+          fixture.payload="";
+        } else if (command.includes("webui payload append tmp") && command.includes("webui-wireguard-")) {
+          const chunks = command.match(/[a-zA-Z0-9+/]{24,}={0,2}/g);
+          fixture.payload += new TextDecoder().decode(Uint8Array.from(atob(chunks.at(-1)), c=>c.charCodeAt(0)));
+        } else if (command.includes("wireguard import-file")) {
+          fixture.configured=1; fixture.imports++;
+        } else if (command.includes("webui payload remove tmp") && command.includes("webui-wireguard-")) fixture.removals++;
+        else if (command.includes("wireguard enable")) { fixture.starts++; fixture.enabled=1; }
+        if (output) callback.stdout.emit("data", output);
+        callback.emit("exit", 0);
+      },0);
+    }};
+  });
+  await page.goto("/#/tools", {waitUntil:"networkidle"});
+  const disclosure = page.locator(".tools-sections details").filter({has:page.locator("summary", {hasText:"WireGuard / NordVPN"})});
+  await disclosure.locator("summary").click();
+  const file = disclosure.locator('input[type="file"]');
+  await expect(file).toBeVisible();
+  await file.setInputFiles({name:"sample.conf",mimeType:"text/plain",buffer:Buffer.from(profile)});
+  await expect(disclosure.getByRole("button",{name:"保存配置",exact:true})).toBeEnabled();
+  await disclosure.getByRole("button",{name:"保存配置",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__wg.removals)).toBe(1);
+  const staged=await page.evaluate(()=>window.__wg);
+  expect(staged.imports).toBe(1);
+  expect(staged.starts).toBe(0);
+  expect(staged.payload).toBe(profile);
+  const visible=await page.evaluate(()=>[document.body.innerText,JSON.stringify(localStorage),JSON.stringify(sessionStorage)].join("\n"));
+  expect(visible).not.toContain(fixtureKey);
+  await disclosure.getByRole("button",{name:"启用 WireGuard（重启核心）",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__wg.starts)).toBe(1);
+  await expect(disclosure.getByRole("button",{name:"禁用 WireGuard（重启核心）",exact:true})).toBeEnabled();
 });
 
 test("empty configuration never reports valid JSON and recovers after edits", async ({ page }, info) => {
