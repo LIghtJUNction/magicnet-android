@@ -18,10 +18,46 @@ done
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/lib/kamfw" "$fixture/lib"
+printf '%s\n' 'id=MagicNet' > "$fixture/module.prop"
 printf '%s\n' 'import() { :; }' > "$fixture/lib/kamfw/.kamfwrc"
 printf '%s\n' 'magicnet_prepare_runtime_dirs() { :; }' > "$fixture/lib/magicnet.sh"
 
 MODDIR="$fixture" sh -c '. "$1"' entry-test "$ENTRY" || fail 'valid bootstrap fixture did not load'
+
+# Reproduce inherited KSU_MODULE using the pinned Kamfw config writer, with a
+# fake ksud executable that records the targeted namespace instead of invoking
+# a real manager or altering a module.
+mkdir -p "$fixture/bin"
+cat > "$fixture/bin/ksud" <<'EOF'
+#!/bin/sh
+[ "$1 $2 $3 $4" = "module config set override.description" ] || exit 1
+printf '%s\n' "$5" > "$MODDIR/config-$KSU_MODULE"
+EOF
+chmod 755 "$fixture/bin/ksud"
+cat > "$fixture/lib/kamfw/.kamfwrc" <<'EOF'
+import() { :; }
+is_ksu() { return 0; }
+. "$PINNED_KAMFW/self.sh"
+EOF
+KSU_MODULE=ssmcp MODPATH=/tmp/foreign-module MODDIR="$fixture" \
+    PINNED_KAMFW="$ROOT/src/MagicNet/lib/kamfw" PATH="$fixture/bin:$PATH" sh -c '
+    . "$1" || exit 1
+    [ "$KSU_MODULE" = MagicNet ] && [ -z "${MODPATH+x}" ] &&
+        config set override.description "sing-box running"
+' entry-cross-module "$ENTRY" || fail 'cross-module bootstrap did not bind MagicNet identity'
+[[ "$(cat "$fixture/config-MagicNet")" == 'sing-box running' ]] || fail 'MagicNet description not written'
+[[ ! -e "$fixture/config-ssmcp" ]] || fail 'foreign module description was overwritten'
+printf '%s\n' 'id=ssmcp' > "$fixture/module.prop"
+if KSU_MODULE=ssmcp MODDIR="$fixture" sh -c '. "$1"' entry-foreign "$ENTRY"; then
+    fail 'foreign module identity accepted'
+fi
+printf '%s\n' 'id=MagicNet' 'id=MagicNet' > "$fixture/module.prop"
+if MODDIR="$fixture" sh -c '. "$1"' entry-duplicate "$ENTRY"; then
+    fail 'duplicate module identity accepted'
+fi
+printf '%s\n' 'id=MagicNet' > "$fixture/module.prop"
+printf '%s\n' 'import() { :; }' > "$fixture/lib/kamfw/.kamfwrc"
+
 
 # Inherited loader/shell hooks and subscription path overrides must be
 # stripped before Kamfw or MagicNet load. The module re-exports transaction

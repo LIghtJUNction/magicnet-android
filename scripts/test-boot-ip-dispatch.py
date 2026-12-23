@@ -73,6 +73,7 @@ class Fixture:
     def __init__(self, root: Path, android_ip: bool = True) -> None:
         self.root = root / "module with spaces"
         lib = self.root / "lib/magicnet"
+        write(self.root / "module.prop", "id=MagicNet\n")
         runtime = (SOURCE / "lib/magicnet.sh").read_text(encoding="utf-8")
         # Substitute ONLY the Android binary location in the fixture; never
         # create /system, modify the host PATH tools, or offer a runtime override.

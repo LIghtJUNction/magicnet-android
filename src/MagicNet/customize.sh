@@ -4,6 +4,9 @@
 # -----------------------------------------------------------------------------------
 
 export SKIPUNZIP=1
+# The module manager selected this MagicNet ZIP. Do not inherit a foreign
+# caller module namespace when using Kamfw configuration during installation.
+export KSU_MODULE=MagicNet
 for _magicnet_binary_path in "$MODPATH/bin" "$MODPATH/bin/jq" "$MODPATH/bin/sing-box"; do
   [ ! -L "$_magicnet_binary_path" ] || abort "! unsafe installer binary path"
 done

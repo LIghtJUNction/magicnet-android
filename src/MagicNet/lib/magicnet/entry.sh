@@ -26,7 +26,9 @@ unset MAGICNET_MEMINFO_PATH
 unset KAM_FSWATCH_BUSYBOX_BIN KAM_LAUNCH_BUSYBOX
 # Kamfw re-exports KAM_HOME from the resolved module root. A caller-injected
 # value must not redirect supervisor pidfiles or watchdog state.
-unset KAM_HOME
+# Kamfw prefers MODPATH and KSU_MODULE over the resolved runtime root.
+# A root shell launched by another module may inherit its identity.
+unset KAM_HOME MODPATH KSU_MODULE
 
 case "$0" in
     */*) MODDIR=${0%/*} ;;
@@ -44,6 +46,25 @@ if [ ! -f "$_kamfw_rc" ]; then
         exit 1
     fi
 fi
+# Bind the manager configuration namespace to this installed module, not the
+# module that happened to launch us. Reject missing/ambiguous/foreign metadata.
+_magicnet_id=$(
+    [ -f "$MODDIR/module.prop" ] && [ ! -L "$MODDIR/module.prop" ] || exit 1
+    _id=
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            id=*) [ -z "$_id" ] && [ "$_line" = id=MagicNet ] || exit 1
+                  _id=MagicNet ;;
+        esac
+    done <"$MODDIR/module.prop"
+    [ "$_id" = MagicNet ] || exit 1
+    printf '%s' "$_id"
+) || {
+    printf '%s\n' 'MagicNet: refusing foreign or invalid module identity' >&2
+    if ! command return 1 2>/dev/null; then exit 1; fi
+}
+export MODDIR KSU_MODULE="$_magicnet_id"
+unset _magicnet_id
 . "$_kamfw_rc"
 unset _kamfw_rc
 

@@ -1262,6 +1262,9 @@ pub(crate) fn magicnet_function_command(app: &App, function_name: &str) -> Comma
         .arg(app.moddir.join("cli").to_string_lossy().to_string())
         .env("MODDIR", &app.moddir)
         .env("MODPATH", &app.moddir)
+        // Kamfw uses KSU_MODULE as the configuration namespace. The resolved
+        // MagicNet root, never an inherited foreign module, owns this operation.
+        .env("KSU_MODULE", "MagicNet")
         // This budget belongs to the CLI that already consumed it. A daemon
         // forked by the shell must not reuse it for future control operations.
         .env_remove("MAGICNET_COMMAND_TIMEOUT")
@@ -2233,6 +2236,16 @@ mod path_tests {
 
 #[cfg(test)]
 mod process_group_tests {
+    #[test]
+    fn magicnet_function_command_binds_manager_namespace() {
+        let app = crate::test_support::temp_app();
+        let command = super::magicnet_function_command(&app, ":");
+        assert!(command
+            .get_envs()
+            .any(|(key, value)| key == "KSU_MODULE"
+                && value == Some(std::ffi::OsStr::new("MagicNet"))));
+    }
+
     use super::{
         clear_unsafe_module_root_environment, clear_unsafe_runtime_path_environment,
         clear_unsafe_subscription_environment, command_timeout, run_magicnet_function,
