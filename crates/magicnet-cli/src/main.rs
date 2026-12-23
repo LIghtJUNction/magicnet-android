@@ -70,11 +70,11 @@ mod tailscale_control;
 mod test_support;
 mod utils;
 mod warp;
-mod wireguard;
 mod webui_api;
 mod webui_backup;
 mod webui_payload;
 mod wifi;
+mod wireguard;
 
 use std::env;
 
