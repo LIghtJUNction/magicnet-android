@@ -7,6 +7,7 @@ WeChat DNS projection excludes IP matchers; mixed rule sets remain routing-only.
 """
 
 import functools
+import hashlib
 import ipaddress
 import json
 import os
@@ -32,6 +33,12 @@ outbounds = {entry["tag"]: entry for entry in config["outbounds"]}
 # the mixed Karing classifier remains routing-only.
 WECHAT_ROUTE_TAG = "karing-acl4ssr-wechat"
 WECHAT_DNS_TAG = "service-wechat-dns"
+CONNECTIVITY_AD_EXCEPTIONS = (
+    "conn-service-cn-04.allawntech.com",
+    "conn-service-cn-05.allawntech.com",
+)
+AD_CLASSIFIERS = ("lyc-geosite-ads", "hagezi-light")
+CN_DOMAIN_CLASSIFIERS = ("lyc-geosite-cn", "metacubex-geosite-cn", "karing-acl4ssr-china-domain")
 EDUCATION_SUFFIXES = {
     "edu.cn", "moe.gov.cn", "chsi.com.cn", "smartedu.cn", "neea.cn", "ncss.cn",
     "icourse163.org", "icourses.cn", "xuetangx.com", "yuketang.cn", "chaoxing.com",
@@ -108,6 +115,27 @@ for service in ("google", "youtube", "github", "discord", "netflix", "spotify", 
     assert outbounds[service + "-proxy"]["default"] == "proxy"
     assert index("meta-" + service) < index("lyc-geosite-cn")
 assert index("meta-google-play") < index("lyc-geosite-ads")
+
+# The explicit probe exception is stable even if a third-party advertising
+# snapshot adds or removes these hosts. It is an exact-host rule, not a suffix.
+def check_connectivity_exception_structure(rule_list, key, target, ad_target):
+    exact = [
+        i for i, rule in enumerate(rule_list)
+        if rule == {"domain": list(CONNECTIVITY_AD_EXCEPTIONS), key: target}
+    ]
+    assert len(exact) == 1, (key, "one exact probe exception is required")
+    for tag in AD_CLASSIFIERS:
+        ad = [
+            i for i, rule in enumerate(rule_list)
+            if tag in values(rule.get("rule_set", [])) and rule.get(key) == ad_target
+        ]
+        assert len(ad) == 1 and exact[0] < ad[0], (key, tag, "exact probe must precede ads")
+    return exact[0]
+
+
+check_connectivity_exception_structure(routes, "outbound", "cn-direct", "ad-block")
+check_connectivity_exception_structure(dns, "server", "bootstrap-local-dns", "doh-cloudflare")
+
 assert index("meta-google-gemini") < index("meta-google")
 assert index("meta-youtube") < index("meta-google")
 assert index("meta-discord") < index("meta-category-communication")
@@ -274,12 +302,9 @@ if "--assets" not in sys.argv:
     sys.exit(0)
 
 
-@functools.cache
-def set_matches(tag, target):
+def rule_file_matches(path, rule_format, target):
     if not target:
         return False
-    definition = definitions[tag]
-    path = CONFIG_DIR / definition["path"]
     assert path.is_file(), str(path)
     result = subprocess.run(
         [
@@ -287,7 +312,7 @@ def set_matches(tag, target):
             "rule-set",
             "match",
             "-f",
-            definition["format"],
+            rule_format,
             str(path),
             target,
         ],
@@ -299,6 +324,12 @@ def set_matches(tag, target):
     return bool(result.stdout.strip() or result.stderr.strip())
 
 
+@functools.cache
+def set_matches(tag, target):
+    definition = definitions[tag]
+    return rule_file_matches(CONFIG_DIR / definition["path"], definition["format"], target)
+
+
 def matches(
     rule,
     domain="",
@@ -307,6 +338,7 @@ def matches(
     port=443,
     package="",
     mode="Rule",
+    classifier=set_matches,
 ):
     if "clash_mode" in rule and rule["clash_mode"] != mode:
         return False
@@ -335,16 +367,161 @@ def matches(
     ):
         return False
     if "rule_set" in rule and not any(
-        set_matches(t, domain) or set_matches(t, address) for t in rule["rule_set"]
+        classifier(t, domain) or classifier(t, address) for t in rule["rule_set"]
     ):
         return False
     return True
 
 
+def first_rule(rules, field, **flow):
+    return next((r for r in rules if field in r and matches(r, **flow)), None)
+
+
 def first(rules, field, fallback, **flow):
-    return next(
-        (r[field] for r in rules if field in r and matches(r, **flow)), fallback
-    )
+    rule = first_rule(rules, field, **flow)
+    return rule[field] if rule is not None else fallback
+
+
+def snapshot_probe_expectation(domain):
+    """The synthetic child follows the independently queried, pinned classifiers.
+
+    Hagezi #12769 intentionally unblocked ColorOS connectivity-check hosts in
+    December 2026. A previously blocked descendant can consequently fall back
+    to the existing CN domain classifier. This is data evolution, not a wider
+    explicit connectivity exception. Never accept an arbitrary fallback:
+    ad classification takes precedence, otherwise CN classification is required.
+    """
+    hagezi = set_matches("hagezi-light", domain)
+    lyc_ads = set_matches("lyc-geosite-ads", domain)
+    files = tuple(CONFIG_DIR / definitions[tag]["path"]
+                  for tag in ("hagezi-light", "lyc-geosite-ads"))
+    identity = tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in files)
+    # Both real, previously reviewed snapshots have explicit expected membership.
+    # Future verified snapshots still must meet the same independent classifier
+    # contract and the separate, invariant overlapping-ad fixture below.
+    recorded = {
+        (
+            "b2135f1f0557c48f26e3d37ea555d26eded0571f053adb9e9206cc9e1de8fc21",
+            "1753239f5fd351bdad8cfbf18a7899d0f1286aec56b33a4caeddf9d9a03e6aba",
+        ): (True, False),
+        (
+            "6937568cd3f60ca75ae3e1b3bccf58d14d06ebc674dfa782d6da357cced30fce",
+            "54167e32c04064732849132c3e6a4e408d88a1d8f1dd607459e91c5c4098df33",
+        ): (False, False),
+    }
+    if identity in recorded:
+        assert (hagezi, lyc_ads) == recorded[identity], (domain, "reviewed ad snapshot membership changed")
+    if hagezi or lyc_ads:
+        expected = ("ad-block", "doh-cloudflare")
+    else:
+        assert any(set_matches(tag, domain) for tag in CN_DOMAIN_CLASSIFIERS), (
+            domain, "not an ad, but no pinned CN domain classification"
+        )
+        expected = ("cn-direct", "bootstrap-local-dns")
+    expected_tags = AD_CLASSIFIERS if hagezi or lyc_ads else CN_DOMAIN_CLASSIFIERS
+    # A rule with the same outbound/server but an accidental direct exception
+    # is not the same policy. Require the actual first-match classifier itself
+    # to contain a matching independent advertised tag in both planes.
+    def check_classification(rule_list, key, target):
+        for network in ("tcp", "udp"):
+            rule = first_rule(rule_list, key, domain=domain, network=network)
+            assert rule is not None and rule[key] == target and any(
+                tag in values(rule.get("rule_set", [])) and set_matches(tag, domain)
+                for tag in expected_tags
+            ), ("snapshot classification must come from the actual rule set", key, domain, network, rule)
+    for rule_list, key, target in ((routes, "outbound", expected[0]), (dns, "server", expected[1])):
+        check_classification(rule_list, key, target)
+        # A synthetic earlier exact rule returning the same target must NOT
+        # satisfy this snapshot-specific classification check.
+        try:
+            check_classification([{"domain": [domain], key: target}] + rule_list, key, target)
+        except AssertionError as error:
+            assert error.args[0][0] == "snapshot classification must come from the actual rule set", error
+        else:
+            raise AssertionError((key, "same-target shadow classifier escaped validation"))
+    print(f"Verified snapshot-dependent probe descendant: {domain} -> {expected[0]}/{expected[1]} (actual classifier; two same-target shadows rejected)")
+    return expected
+
+
+def check_overlapping_ad_fixture():
+    """Compile independent overlapping ads without replacing any bundled assets.
+
+    A deliberately broad synthetic SRS catches accidental widening or movement
+    of a precise connectivity exception even if today's public ads no longer
+    cover any of these domains. It exists only inside this temporary test.
+    """
+    exempt = list(CONNECTIVITY_AD_EXCEPTIONS)
+    non_exempt = ["allawntech.com", "other.allawntech.com"]
+    non_exempt += [name for host in exempt for name in (
+        "sub." + host, "deep.sub." + host, "not-" + host
+    )]
+    with tempfile.TemporaryDirectory(prefix="magicnet-ad-overlap-") as directory:
+        fixture = Path(directory) / "fixture.json"
+        compiled = Path(directory) / "fixture.srs"
+        fixture.write_text(json.dumps({
+            "version": 3,
+            "rules": [{"domain_suffix": ["allawntech.com"]}],
+        }))
+        subprocess.run(
+            ["sing-box", "rule-set", "compile", "-o", str(compiled), str(fixture)],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+
+        @functools.cache
+        def overlap_classifier(tag, target):
+            if tag == "hagezi-light":
+                return rule_file_matches(compiled, "binary", target)
+            return set_matches(tag, target)
+
+        # Prove the independent SRS matches the whole test family, including
+        # exact hosts (the real route exception must defeat the overlapping ad).
+        for domain in exempt + non_exempt:
+            assert overlap_classifier("hagezi-light", domain), ("invalid overlapping-ad fixture", domain)
+        for domain in ("allawntech.com.example.invalid", "unrelated.invalid", "203.0.113.99"):
+            assert not overlap_classifier("hagezi-light", domain), ("fixture overmatched", domain)
+
+        def check_matrix(route_rules, dns_rules):
+            for domain in exempt + non_exempt:
+                expected = ("cn-direct", "bootstrap-local-dns") if domain in exempt else ("ad-block", "doh-cloudflare")
+                for network in ("tcp", "udp"):
+                    flow = dict(domain=domain, network=network, classifier=overlap_classifier)
+                    actual = (
+                        first(route_rules, "outbound", config["route"]["final"], **flow),
+                        first(dns_rules, "server", config["dns"]["final"], **flow),
+                    )
+                    assert actual == expected, ("overlapping-ad precedence/range", domain, network, actual, expected)
+
+        check_matrix(routes, dns)
+
+        # Negative controls for each policy plane: promote the exact exception
+        # into a suffix, move it after the ad rule, or remove it. Each real
+        # mutation must fail this behavioral matrix; never hide gate failures.
+        for original, key, target, ad_target in (
+            (routes, "outbound", "cn-direct", "ad-block"),
+            (dns, "server", "bootstrap-local-dns", "doh-cloudflare"),
+        ):
+            i = check_connectivity_exception_structure(original, key, target, ad_target)
+            ads = next(j for j, rule in enumerate(original)
+                       if "hagezi-light" in values(rule.get("rule_set", [])) and rule.get(key) == ad_target)
+            wildcard = list(original)
+            wildcard[i] = {"domain_suffix": exempt, key: target}
+            late = list(original)
+            late[i], late[ads] = late[ads], late[i]
+            removed = original[:i] + original[i+1:]
+            for label, mutated in (("suffix", wildcard), ("late", late), ("removed", removed)):
+                try:
+                    check_matrix(mutated if key == "outbound" else routes,
+                                 mutated if key == "server" else dns)
+                except AssertionError as error:
+                    assert error.args[0][0] == "overlapping-ad precedence/range", error
+                else:
+                    raise AssertionError((key, label, "overlapping-ad fixture accepted broken footprint"))
+        print(f"Overlapping ad SRS: {len(exempt + non_exempt) * 2} TCP/UDP + DNS cases; six mutations rejected")
+
+
+check_overlapping_ad_fixture()
+PROBE_DESCENDANT = "sub.conn-service-cn-04.allawntech.com"
+PROBE_DESCENDANT_EXPECTED = snapshot_probe_expectation(PROBE_DESCENDANT)
 
 
 cases = [
@@ -355,7 +532,7 @@ cases = [
     ("wifi.vivo.com.cn", "cn-direct", "bootstrap-local-dns"),
     ("connectivity.samsung.com.cn", "cn-direct", "bootstrap-local-dns"),
     ("connectivitycheck.platform.hihonorcloud.com", "cn-direct", "bootstrap-local-dns"),
-    ("sub.conn-service-cn-04.allawntech.com", "ad-block", "doh-cloudflare"),
+    (PROBE_DESCENDANT, *PROBE_DESCENDANT_EXPECTED),
     ("play.google.com", "google-proxy", "doh-google"),
     ("play.googleapis.com", "google-proxy", "doh-google"),
     ("play-fe.googleapis.com", "google-proxy", "doh-google"),
