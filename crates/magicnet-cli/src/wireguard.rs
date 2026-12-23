@@ -8,6 +8,9 @@ use std::{
 use crate::{service, utils::read_module_text_bounded, write_secret_file, App};
 
 const PROFILE: &str = ".config/magicnet/wireguard-profile.json";
+const CONFIG: &str = ".config/sing-box/config.json";
+const RECOVERY: &str = ".state/sing-box/last-good-config.json";
+const CONFIG_LIMIT: u64 = 8 * 1024 * 1024;
 const LIMIT: u64 = 64 * 1024;
 const TAG: &str = "wireguard-import";
 
@@ -67,39 +70,88 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
             let mut profile = old.clone();
             profile["enabled"] = json!(enabled);
             profile["standalone"] = json!(enabled && sole);
-            save(app, &profile)?;
-            let apply = if !enabled && sole {
-                // The sole source has been explicitly disabled. Cleanly stop
-                // rather than manufacturing an empty subscription or retrying.
-                service::stop_all_direct(app, true).and_then(|()| {
-                    crate::process::run_magicnet_function_quiet(
-                        app,
-                        "magicnet_warp_apply",
-                        std::time::Duration::from_secs(20),
-                    )
-                })
-            } else {
-                service::restart_current_core_locked(app, &_guard)
-            };
-            if apply.is_err() {
-                save(app, &old).map_err(|_| {
-                    "WireGuard activation failed; restoring the profile also failed."
-                })?;
-                let restore = if was_running {
-                    service::restart_current_core_locked(app, &_guard)
-                } else {
-                    service::stop_all_direct(app, true)
-                };
-                restore.map_err(|_| {
-                    "WireGuard activation failed; previous profile restored, core recovery failed."
-                })?;
-                return Err("WireGuard activation failed; previous profile restored.".into());
-            }
+            apply_profile_change(
+                app,
+                &old,
+                &profile,
+                was_running,
+                || {
+                    if !enabled && sole {
+                        // Explicitly disable the only source without trying to
+                        // manufacture a subscription or restarting empty config.
+                        service::stop_all_direct(app, true).and_then(|()| {
+                            crate::process::run_magicnet_function_quiet(
+                                app,
+                                "magicnet_warp_apply",
+                                std::time::Duration::from_secs(20),
+                            )
+                        })
+                    } else {
+                        service::restart_current_core_locked(app, &_guard)
+                    }
+                },
+                || service::stop_all_direct(app, true),
+                || service::start_service_locked(app, &_guard),
+            )?;
             println!("WireGuard profile updated.");
             Ok(())
         }
         _ => Err("Usage: cli wireguard {status|import-file <path>|enable|disable}".into()),
     }
+}
+
+// Caller owns config_apply_lock for the complete activation. Snapshot the
+// private runtime bytes before publication; a failed start can materialize a
+// new endpoint and even publish a recovery checkpoint before a later failure.
+fn apply_profile_change(
+    app: &App,
+    old: &Value,
+    next: &Value,
+    was_running: bool,
+    apply: impl FnOnce() -> Result<(), String>,
+    stop: impl FnOnce() -> Result<(), String>,
+    start: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let config = read_module_text_bounded(app, Path::new(CONFIG), CONFIG_LIMIT)?
+        .ok_or("MagicNet base configuration missing.")?;
+    let recovery = read_module_text_bounded(app, Path::new(RECOVERY), CONFIG_LIMIT * 2)?;
+    // Restore the original profile bytes (not a reserialized approximation).
+    let original = read_module_text_bounded(app, Path::new(PROFILE), LIMIT)?
+        .ok_or("WireGuard profile missing.")?;
+    save(app, next)?;
+    if apply().is_ok() {
+        return Ok(());
+    }
+
+    // First recover intent, so a supervisor cannot see newly enabled intent
+    // after a failed teardown. Do not overwrite runtime files while the core
+    // identity/network cleanup is indeterminate.
+    save(app, old)
+        .map_err(|_| "WireGuard activation failed; restoring the profile also failed.")?;
+    stop()
+        .map_err(|_| "WireGuard activation failed; previous profile restored, core stop failed.")?;
+    let mut files = vec![
+        (Path::new(PROFILE), original.as_str()),
+        (Path::new(CONFIG), config.as_str()),
+    ];
+    if let Some(previous) = recovery.as_deref() {
+        files.push((Path::new(RECOVERY), previous));
+    }
+    crate::utils::replace_module_text_files_transactionally(app, &files)
+        .map_err(|_| "WireGuard activation failed; restoring previous runtime files failed.")?;
+    if recovery.is_none()
+        && read_module_text_bounded(app, Path::new(RECOVERY), CONFIG_LIMIT * 2)?.is_some()
+    {
+        crate::utils::remove_module_file(app, Path::new(RECOVERY)).map_err(|_| {
+            "WireGuard activation failed; removing candidate recovery checkpoint failed."
+        })?;
+    }
+    if was_running {
+        start().map_err(|_| {
+            "WireGuard activation failed; previous configuration restored, core recovery failed."
+        })?;
+    }
+    Err("WireGuard activation failed; previous profile and runtime restored.".into())
 }
 
 // A standalone import may replace the empty template's block placeholder,
@@ -114,12 +166,8 @@ fn sole_transport(app: &App) -> Result<bool, String> {
     {
         return Ok(false);
     }
-    let text = read_module_text_bounded(
-        app,
-        Path::new(".config/sing-box/config.json"),
-        8 * 1024 * 1024,
-    )?
-    .ok_or("MagicNet base configuration missing.")?;
+    let text = read_module_text_bounded(app, Path::new(CONFIG), CONFIG_LIMIT)?
+        .ok_or("MagicNet base configuration missing.")?;
     let config: Value =
         serde_json::from_str(&text).map_err(|_| "Invalid MagicNet base configuration.")?;
     let outbounds = config["outbounds"]
@@ -392,6 +440,126 @@ mod tests {
         let before = std::fs::read(&saved).unwrap();
         assert!(command(&app, &args).is_err());
         assert_eq!(std::fs::read(&saved).unwrap(), before);
+    }
+    #[test]
+    fn activation_failure_restores_runtime_and_checkpoint_before_recovery() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::{cell::Cell, fs, process::Command};
+
+        // Actual shipped jq materializer; inject the later startup/supervisor
+        // failure without launching a real core or touching any network.
+        let bootstrap =
+            include_str!("../../../src/MagicNet/lib/magicnet/singbox_subscribe/bootstrap.sh");
+        let warp = include_str!("../../../src/MagicNet/lib/magicnet/warp.sh");
+        let jq = Command::new("sh")
+            .args(["-c", "command -v jq"])
+            .output()
+            .unwrap();
+        assert!(jq.status.success(), "jq required for runtime regression");
+        let jq = String::from_utf8(jq.stdout).unwrap();
+        for was_running in [false, true] {
+            let app = crate::test_support::temp_app();
+            let _guard = service::config_apply_lock(&app).unwrap();
+            for dir in [
+                ".config/magicnet",
+                ".config/sing-box",
+                ".state/sing-box",
+                "bin",
+            ] {
+                fs::create_dir_all(app.moddir.join(dir)).unwrap();
+            }
+            symlink(jq.trim(), app.moddir.join("bin/jq")).unwrap();
+            let old = parse(&fixture()).unwrap();
+            // Preserve a user's existing format, not just equivalent JSON.
+            let original_profile = format!("{}\n", serde_json::to_string_pretty(&old).unwrap());
+            fs::write(app.moddir.join(PROFILE), &original_profile).unwrap();
+            let original = if was_running {
+                r#"{"outbounds":[{"type":"selector","tag":"proxy","outbounds":["existing"],"default":"existing"},{"type":"vless","tag":"existing","server":"example.invalid"}],"dns":{"final":"custom"}}"#
+            } else {
+                r#"{"outbounds":[{"type":"selector","tag":"proxy","outbounds":["block"],"default":"block"},{"type":"block","tag":"block"}],"route":{"final":"proxy"}}"#
+            };
+            fs::write(app.moddir.join(CONFIG), original).unwrap();
+            let checkpoint = format!("{{\"schema\":1,\"config\":{original}}}\n");
+            if was_running {
+                fs::write(app.moddir.join(RECOVERY), &checkpoint).unwrap();
+            }
+            let mut next = old.clone();
+            next["enabled"] = json!(true);
+            next["standalone"] = json!(!was_running);
+            let stopped = Cell::new(false);
+            let started = Cell::new(false);
+            let result = apply_profile_change(
+                &app,
+                &old,
+                &next,
+                was_running,
+                || {
+                    let script = format!("{bootstrap}\n{warp}\nmagicnet_wireguard_apply_singbox");
+                    let result = Command::new("sh")
+                        .args(["-c", &script])
+                        .env("MODDIR", &app.moddir)
+                        .output()
+                        .unwrap();
+                    assert!(result.status.success());
+                    let candidate = fs::read_to_string(app.moddir.join(CONFIG)).unwrap();
+                    assert!(candidate.contains(TAG));
+                    assert!(candidate.contains(&STANDARD.encode([7u8; 32])));
+                    // Simulate a late startup error after recovery checkpoint publication.
+                    fs::write(app.moddir.join(RECOVERY), &candidate).unwrap();
+                    Err("injected failure after materialization".into())
+                },
+                || {
+                    assert_eq!(read_profile(&app).unwrap().unwrap(), old);
+                    // This is the exact failing invariant of the previous stop-only rollback:
+                    // stopping does not undo generated JSON or its candidate key.
+                    assert!(fs::read_to_string(app.moddir.join(CONFIG))
+                        .unwrap()
+                        .contains(TAG));
+                    stopped.set(true);
+                    Ok(())
+                },
+                || {
+                    assert!(stopped.get());
+                    assert_eq!(
+                        fs::read_to_string(app.moddir.join(CONFIG)).unwrap(),
+                        original
+                    );
+                    assert_eq!(
+                        fs::read_to_string(app.moddir.join(RECOVERY)).unwrap(),
+                        checkpoint
+                    );
+                    started.set(true);
+                    Ok(())
+                },
+            );
+            assert!(result.is_err());
+            assert!(stopped.get());
+            assert_eq!(started.get(), was_running);
+            assert_eq!(
+                fs::read_to_string(app.moddir.join(CONFIG)).unwrap(),
+                original
+            );
+            assert_eq!(
+                fs::read_to_string(app.moddir.join(PROFILE)).unwrap(),
+                original_profile
+            );
+            assert_eq!(
+                fs::metadata(app.moddir.join(CONFIG))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            if was_running {
+                assert_eq!(
+                    fs::read_to_string(app.moddir.join(RECOVERY)).unwrap(),
+                    checkpoint
+                );
+            } else {
+                assert!(!app.moddir.join(RECOVERY).exists());
+            }
+        }
     }
     #[test]
     fn recognizes_empty_template_but_preserves_real_sources() {
