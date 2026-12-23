@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use crate::{read_module_text_bounded, service, write_secret_file, App};
+use crate::{service, utils::read_module_text_bounded, write_secret_file, App};
 
 const PROFILE: &str = ".config/magicnet/wireguard-profile.json";
 const LIMIT: u64 = 64 * 1024;
@@ -26,6 +26,9 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
             let _guard = service::config_apply_lock(app)?;
             if read_profile(app)?.is_some_and(|p| p["enabled"] == true) {
                 return Err("Disable the existing WireGuard profile before replacing it.".into());
+            }
+            if crate::subscription_config::applied(app)? != Some("magicnet") {
+                return Err("Configuration source is busy or provider-owned.".into());
             }
             let mut text = String::new();
             let file = OpenOptions::new()
@@ -55,14 +58,39 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
             if old["enabled"] == enabled {
                 return Ok(());
             }
+            // Recheck policy ownership after taking the lifecycle lock.
+            if crate::subscription_config::applied(app)? != Some("magicnet") {
+                return Err("Configuration source is busy or provider-owned.".into());
+            }
+            let sole = sole_transport(app)?;
+            let was_running = !crate::process::owned_singbox_pids(app)?.is_empty();
             let mut profile = old.clone();
             profile["enabled"] = json!(enabled);
+            profile["standalone"] = json!(enabled && sole);
             save(app, &profile)?;
-            if service::restart_current_core_locked(app, &_guard).is_err() {
+            let apply = if !enabled && sole {
+                // The sole source has been explicitly disabled. Cleanly stop
+                // rather than manufacturing an empty subscription or retrying.
+                service::stop_all_direct(app, true).and_then(|()| {
+                    crate::process::run_magicnet_function_quiet(
+                        app,
+                        "magicnet_warp_apply",
+                        std::time::Duration::from_secs(20),
+                    )
+                })
+            } else {
+                service::restart_current_core_locked(app, &_guard)
+            };
+            if apply.is_err() {
                 save(app, &old).map_err(|_| {
                     "WireGuard activation failed; restoring the profile also failed."
                 })?;
-                service::restart_current_core_locked(app, &_guard).map_err(|_| {
+                let restore = if was_running {
+                    service::restart_current_core_locked(app, &_guard)
+                } else {
+                    service::stop_all_direct(app, true)
+                };
+                restore.map_err(|_| {
                     "WireGuard activation failed; previous profile restored, core recovery failed."
                 })?;
                 return Err("WireGuard activation failed; previous profile restored.".into());
@@ -72,6 +100,52 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
         }
         _ => Err("Usage: cli wireguard {status|import-file <path>|enable|disable}".into()),
     }
+}
+
+// A standalone import may replace the empty template's block placeholder,
+// but never a real subscription, cached proxy, or user's standalone config.
+fn sole_transport(app: &App) -> Result<bool, String> {
+    if crate::subscriptions::observe_source_configuration(app)?.configured_count() != 0
+        || app
+            .moddir
+            .join(".config/sing-box/standalone-config")
+            .try_exists()
+            .map_err(|_| "Cannot inspect standalone config.")?
+    {
+        return Ok(false);
+    }
+    let text = read_module_text_bounded(
+        app,
+        Path::new(".config/sing-box/config.json"),
+        8 * 1024 * 1024,
+    )?
+    .ok_or("MagicNet base configuration missing.")?;
+    let config: Value =
+        serde_json::from_str(&text).map_err(|_| "Invalid MagicNet base configuration.")?;
+    let outbounds = config["outbounds"]
+        .as_array()
+        .ok_or("Invalid base outbounds.")?;
+    let proxy = outbounds
+        .iter()
+        .find(|v| v["tag"] == "proxy" && v["type"] == "selector")
+        .ok_or("MagicNet proxy selector is missing.")?;
+    let members = proxy["outbounds"]
+        .as_array()
+        .ok_or("Invalid proxy selector.")?;
+    let only_placeholder = members
+        .iter()
+        .all(|v| matches!(v.as_str(), Some("block" | "wireguard-import")))
+        && !members.is_empty();
+    let only_controls = outbounds.iter().all(|v| {
+        matches!(
+            v["type"].as_str(),
+            Some("selector" | "urltest" | "direct" | "block" | "dns")
+        )
+    });
+    let no_other_endpoints = config["endpoints"]
+        .as_array()
+        .is_none_or(|v| v.iter().all(|e| e["tag"] == TAG));
+    Ok(only_placeholder && only_controls && no_other_endpoints)
 }
 
 fn read_profile(app: &App) -> Result<Option<Value>, String> {
@@ -264,7 +338,7 @@ fn parse(text: &str) -> Result<Value, String> {
         p["reserved"] = json!(bytes);
     }
     Ok(
-        json!({"enabled":false,"dns":dns,"endpoint":{"type":"wireguard","tag":TAG,"system":false,"mtu":number(&iface,"mtu",1280,1280,65535)?,"address":addresses,"private_key":key(required(&iface,"privatekey")?)?,"peers":[p]}}),
+        json!({"enabled":false,"standalone":false,"dns":dns,"endpoint":{"type":"wireguard","tag":TAG,"system":false,"mtu":number(&iface,"mtu",1280,1280,65535)?,"address":addresses,"private_key":key(required(&iface,"privatekey")?)?,"peers":[p]}}),
     )
 }
 
@@ -318,6 +392,25 @@ mod tests {
         let before = std::fs::read(&saved).unwrap();
         assert!(command(&app, &args).is_err());
         assert_eq!(std::fs::read(&saved).unwrap(), before);
+    }
+    #[test]
+    fn recognizes_empty_template_but_preserves_real_sources() {
+        let app = crate::test_support::temp_app();
+        let dir = app.moddir.join(".config/sing-box");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let mut config = json!({"outbounds":[{"type":"selector","tag":"proxy","outbounds":["block"],"default":"block"},{"tag":"block","type":"block"}]});
+        std::fs::write(&path, config.to_string()).unwrap();
+        assert!(sole_transport(&app).unwrap());
+        std::fs::write(dir.join("subscription.url"), "https://example.invalid/sub").unwrap();
+        assert!(!sole_transport(&app).unwrap());
+        std::fs::remove_file(dir.join("subscription.url")).unwrap();
+        config["outbounds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"vless","tag":"external","server":"example.invalid"}));
+        std::fs::write(&path, config.to_string()).unwrap();
+        assert!(!sole_transport(&app).unwrap());
     }
     #[test]
     fn rejects_ambiguous_or_unsafe_without_echoing_keys() {

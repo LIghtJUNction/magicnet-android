@@ -64,6 +64,15 @@ magicnet_warp_apply_singbox() {
     return "$_rc"
 }
 
+magicnet_wireguard_standalone_ready() (
+    _profile="${MODDIR}/.config/magicnet/wireguard-profile.json"
+    [ -f "$_profile" ] && [ ! -L "$_profile" ] || return 1
+    [ "$(magicnet_singbox_config_source)" = magicnet ] || return 1
+    magicnet_singbox_config_shape_valid "$(magicnet_singbox_config_file)" || return 1
+    _jq="$(magicnet_jq)" || return 1
+    "$_jq" -e '.enabled == true and .standalone == true and .endpoint.type == "wireguard" and .endpoint.tag == "wireguard-import"' "$_profile" >/dev/null 2>&1
+)
+
 # The separate local WireGuard slot uses the same configuration lock and
 # atomic private staging path as WARP, without taking over the WARP tag.
 magicnet_wireguard_apply_singbox() (
@@ -84,7 +93,11 @@ magicnet_wireguard_apply_singbox() (
           if .type == "selector" then
             .outbounds = ((.outbounds // []) | remove_wg)
             | if ($profile[0].enabled and (.tag | IN("proxy", "select", "proxy-rule", "final")))
-              then .outbounds += ["wireguard-import"]
+              then
+                if ($profile[0].standalone == true and .tag == "proxy" and
+                  (.outbounds | length > 0 and all(.[]; . == "block")))
+                then .outbounds += ["wireguard-import"] | .default = "wireguard-import"
+                else .outbounds += ["wireguard-import"] end
               else if .default == "wireguard-import" then .default = (.outbounds[0] // "direct") else . end end
           else . end)
     ' "$_config" 2>/dev/null

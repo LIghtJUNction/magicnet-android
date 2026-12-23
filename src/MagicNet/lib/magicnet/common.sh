@@ -191,7 +191,8 @@ magicnet_subscription_required_message() {
 }
 
 magicnet_any_subscription_ready() {
-    magicnet_singbox_standalone_config_ready || magicnet_singbox_has_subscription || magicnet_singbox_config_has_nodes
+    magicnet_singbox_standalone_config_ready || magicnet_singbox_has_subscription || magicnet_singbox_config_has_nodes ||
+        { command -v magicnet_wireguard_standalone_ready >/dev/null 2>&1 && magicnet_wireguard_standalone_ready; }
 }
 
 magicnet_mark_subscription_missing() {
@@ -260,6 +261,10 @@ magicnet_prepare_singbox_nodes_unlocked() {
     fi
 
     if ! magicnet_singbox_has_subscription; then
+        if command -v magicnet_wireguard_standalone_ready >/dev/null 2>&1 && magicnet_wireguard_standalone_ready; then
+            magicnet_log "Using the explicitly enabled local WireGuard profile."
+            return 0
+        fi
         magicnet_need_nodes_message sing-box
         return 1
     fi

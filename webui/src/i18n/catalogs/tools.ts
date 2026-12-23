@@ -4,7 +4,7 @@ export default {
   "已保存 WireGuard 配置，等待启用。": ["WireGuard profile saved; ready to enable.", "Профиль WireGuard сохранён; готов к включению."],
   "导入失败：检查密钥、地址、Endpoint 和 AllowedIPs，仅支持单对端全隧道配置。": ["Import failed: check keys, addresses, Endpoint and AllowedIPs. One full-tunnel peer is supported.", "Ошибка импорта: проверьте ключи, адреса, Endpoint и AllowedIPs. Поддерживается один полнотуннельный пир."],
   "私有临时数据清理未确认。": ["Private temporary file cleanup is unconfirmed.", "Удаление конфиденциального временного файла не подтверждено."],
-  "已启用，请在节点选择 wireguard-import。": ["Enabled; select wireguard-import in the node list.", "Включено; выберите wireguard-import в списке узлов."],
+  "已启用，节点列表可选择 wireguard-import。": ["Enabled; wireguard-import is available in the node list.", "Включено; wireguard-import доступен в списке узлов."],
   "已禁用 WireGuard。": ["WireGuard disabled.", "WireGuard отключён."],
   "WireGuard 操作未确认，请刷新后重试。": ["WireGuard operation unconfirmed; refresh and retry.", "Операция WireGuard не подтверждена; обновите статус и повторите."],
   "从服务商获取标准 WireGuard .conf（如 NordVPN），选择文件即可。配置仅保存在本机，导入不会启动连接。DNS 沿用 MagicNet 设置。": ["Choose a standard WireGuard .conf from your provider (such as NordVPN if available). The profile is saved locally and import does not connect. MagicNet DNS settings remain in use.", "Выберите стандартный файл WireGuard .conf от провайдера (например, NordVPN, при наличии). Профиль сохраняется локально; импорт не подключает VPN. Действуют настройки DNS MagicNet."],

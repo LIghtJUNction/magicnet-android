@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 const shell = readFileSync(new URL("../src/MagicNet/lib/magicnet/warp.sh", import.meta.url), "utf8");
 const bootstrap = readFileSync(new URL("../src/MagicNet/lib/magicnet/singbox_subscribe/bootstrap.sh", import.meta.url), "utf8");
+const common = readFileSync(new URL("../src/MagicNet/lib/magicnet/common.sh", import.meta.url), "utf8");
 const ui = readFileSync(new URL("./src/components/pages/WireGuardImportCard.vue", import.meta.url), "utf8");
 assert.match(ui, /type="file" accept="\.conf,text\/plain"/);
 assert.match(ui, /stagePrivatePayload\("tmp",/);
@@ -41,4 +42,44 @@ try {
   const before=readFileSync(file,"utf8");
   const bad=apply(); assert.notEqual(bad.status,0); assert.doesNotMatch(bad.stderr,/fixture-only/);
   assert.equal(readFileSync(file,"utf8"),before);
+
+  // Fresh-install template: no URLs, no cached subscription nodes, no
+  // standalone-config marker. Only an explicitly enabled profile satisfies the source gate.
+  const standalone = {
+    inbounds:[{type:"mixed",tag:"test-in",listen:"127.0.0.1",listen_port:18080}],
+    outbounds:[{type:"selector",tag:"proxy",outbounds:["block"],default:"block"},{type:"block",tag:"block"},{type:"direct",tag:"direct"}],
+    route:{final:"proxy"}
+  };
+  const standaloneProfile={enabled:true,standalone:true,endpoint:{
+    tag:"wireguard-import",type:"wireguard",system:false,mtu:1280,
+    private_key:Buffer.alloc(32,7).toString("base64"),address:["10.1.2.3/32"],
+    peers:[{public_key:Buffer.alloc(32,8).toString("base64"),address:"192.0.2.1",port:51820,allowed_ips:["0.0.0.0/0"],persistent_keepalive_interval:25}]
+  }};
+  writeFileSync(join(root,"subscribe_bootstrap.sh"),bootstrap);
+  const gate=()=>spawnSync("sh",["-s"],{input:'magicnet_source_primitives() { :; }\nmagicnet_lib_dir() { printf "%s\\n" "$MODDIR"; }\nimport() { :; }\n'+common+"\n"+shell+`
+    magicnet_singbox_config_source() { echo magicnet; }
+    magicnet_singbox_has_subscription() { return 1; }
+    magicnet_singbox_config_has_nodes() { return 1; }
+    magicnet_cmd_exists() { return 1; }
+    magicnet_singbox_restore_last_good() { return 1; }
+    magicnet_log() { :; }
+    magicnet_any_subscription_ready && magicnet_prepare_singbox_nodes_unlocked
+  `,env:{...process.env,MODDIR:root},encoding:"utf8",timeout:5000});
+  writeFileSync(file,JSON.stringify(standalone));
+  writeFileSync(pfile,JSON.stringify(standaloneProfile));
+  const g=gate(); assert.equal(g.status,0,g.stderr);
+  assert.equal(apply().status,0);
+  const sole=JSON.parse(readFileSync(file,"utf8"));
+  assert.equal(sole.outbounds[0].default,"wireguard-import");
+  assert.deepEqual(sole.outbounds[0].outbounds,["block","wireguard-import"]);
+  if(process.env.MAGICNET_TEST_WIREGUARD_CORE){
+    const checked=spawnSync(process.env.MAGICNET_TEST_WIREGUARD_CORE,["check","-c",file],{encoding:"utf8",timeout:20000});
+    assert.equal(checked.status,0,checked.stderr);
+    console.log("Pinned sing-box core accepted the standalone WireGuard endpoint");
+  }
+  writeFileSync(pfile,JSON.stringify({...standaloneProfile,enabled:false,standalone:false}));
+  assert.notEqual(gate().status,0);
+  assert.equal(apply().status,0);
+  assert.deepEqual(JSON.parse(readFileSync(file,"utf8")),standalone);
+
 } finally { rmSync(root,{recursive:true,force:true}); }

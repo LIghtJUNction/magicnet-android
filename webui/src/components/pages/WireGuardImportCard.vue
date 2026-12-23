@@ -59,7 +59,7 @@ async function toggle(next: boolean) {
     const r = await runPrivateCli(command, "WireGuard", redactedCliPreview(command));
     await refresh();
     message.value = r.ok && known.value && enabled.value === next
-      ? t(next ? "已启用，请在节点选择 wireguard-import。" : "已禁用 WireGuard。")
+      ? t(next ? "已启用，节点列表可选择 wireguard-import。" : "已禁用 WireGuard。")
       : t("WireGuard 操作未确认，请刷新后重试。");
   });
 }
