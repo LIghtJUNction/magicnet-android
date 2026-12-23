@@ -1,4 +1,9 @@
 export default {
+  "服务商配置当前拥有策略；本地 WireGuard 配置暂停适用。": ["Provider configuration currently owns policy; the local WireGuard profile is inactive.", "Конфигурация провайдера управляет политикой; локальный профиль WireGuard не применяется."],
+  "配置来源未确认。": ["Configuration source unconfirmed.", "Источник конфигурации не подтверждён."],
+  "已启用配置；当前核心尚未加载该节点。": ["Profile enabled; the current core has not loaded this node.", "Профиль включён, но текущее ядро ещё не загрузило этот узел."],
+  "已启用配置；运行状态待确认。": ["Profile enabled; runtime availability unconfirmed.", "Профиль включён; доступность в текущем ядре не подтверждена."],
+  "已清除启用配置；运行状态待确认。": ["Activation cleared; runtime status unconfirmed.", "Активация отменена; состояние ядра не подтверждено."],
   "WireGuard 文件最大 64 KiB。": ["WireGuard file limit: 64 KiB.", "Размер файла WireGuard: до 64 КиБ."],
   "无法读取 WireGuard 文件。": ["Could not read the WireGuard file.", "Не удалось прочитать файл WireGuard."],
   "已保存 WireGuard 配置，等待启用。": ["WireGuard profile saved; ready to enable.", "Профиль WireGuard сохранён; готов к включению."],

@@ -15,6 +15,11 @@ const RESOURCES: &[(&str, &str, &str)] = &[
     ("network", "Network policy", "network"),
     ("subscription", "Subscription status (redacted)", "sub"),
     ("wifi", "Wi-Fi policy status (redacted)", "wifi"),
+    (
+        "wireguard",
+        "Local WireGuard status (redacted)",
+        "wireguard",
+    ),
     ("overrides", "Configuration override status", "override"),
 ];
 

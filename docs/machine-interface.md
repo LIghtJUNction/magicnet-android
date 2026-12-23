@@ -36,6 +36,21 @@ The `manual_connectivity_check` capability advertises the human command `cli con
 
 On managed configurations, operators can set `.config/magicnet/proxy-bootstrap-dns.json` before `cli config apply` when a subscription provider specifies a dedicated TCP resolver for its node hostnames. The file accepts one object with `domain_suffix`, `server`, and integer `port` fields, for example `{"domain_suffix":"nodes.example.org","server":"resolver.example.org","port":5353}`. Use the resolver you trust for that provider. Subdomains and the exact suffix use the dedicated resolver during outbound bootstrap. Explicit outbound resolvers take priority. Application DNS and the ordinary bootstrap resolver keep their existing policies. Removing the file and applying again withdraws the managed resolver. Subscription updates and service startup use the same materialization. The privacy-safe DNS status continues to describe the configured application DNS profile.
 
+The read-only `wireguard.status` command reports whether a profile is configured,
+whether activation was requested (`enabled`), the committed configuration
+source (`source`, or `null`), whether the exact profile is materialized in the
+current config (`materialized`, or `null`), and `effective`: availability of
+the managed node in a single observed module-owned live core. It is `false`
+when the core is observed stopped or its local proxy catalogue has no matching
+tag, `true` only when the exact MagicNet-owned profile and the live catalogue
+agree, and `null` for unavailable or indeterminate observations. It does not
+claim a handshake, selected traffic path, or VPN health. No private fields are
+returned. MCP exposes the corresponding read-only
+`magicnet_wireguard_status` tool and `magicnet://status/wireguard` resource.
+Older modules without this command must leave the new UI controls unavailable;
+no human-output parsing fallback is introduced. Existing human CLI mutations
+remain explicit and are not exposed as new machine mutations.
+
 ## Envelope
 
 Successful responses use one JSON object on stdout:
@@ -95,6 +110,7 @@ network-access.rollback
 sub.status
 wifi.status
 hotspot.status
+wireguard.status
 machine.capabilities
 module-update.status
 module-update.check

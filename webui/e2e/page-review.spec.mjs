@@ -92,12 +92,15 @@ test("local WireGuard file import is private and never activates until explicitl
   const profile = `[Interface]\nPrivateKey=${fixtureKey}\nAddress=10.1.2.3/32\n[Peer]\nPublicKey=${fixtureKey}\nEndpoint=192.0.2.1:51820\nAllowedIPs=0.0.0.0/0\n`;
   await page.addInitScript(() => {
     localStorage.setItem("magicnet.webui.onboarding.v1", "dismissed");
-    const fixture = window.__wg = { configured:0, enabled:0, imports:0, starts:0, removals:0, payload:"" };
+    const fixture = window.__wg = { configured:false, enabled:false, effective:false, source:"magicnet", imports:0, starts:0, removals:0, payload:"", commands:[] };
     window.ksu = { spawn(command, _args, _options, callbackName) {
       setTimeout(() => {
         const callback = window[callbackName];
         let output = "";
-        if (command.includes("wireguard status")) output = `configured=${fixture.configured}\nenabled=${fixture.enabled}\n`;
+        fixture.commands.push(command);
+        if (command.includes("--json capabilities")) output = JSON.stringify({schema:1,ok:true,command:"machine.capabilities",data:{commands:["wireguard.status"]}});
+        else if (command.includes("--json wireguard status")) output = JSON.stringify({schema:1,ok:true,command:"wireguard.status",data:{configured:fixture.configured,enabled:fixture.enabled,effective:fixture.effective,source:fixture.source}});
+        else if (command.includes("wireguard status")) throw new Error("human CLI status is not a machine interface");
         else if (command.includes("webui payload create tmp") && command.includes("webui-wireguard-")) {
           const basename = command.match(/webui-wireguard-[0-9]+-[0-9]+\.conf/)?.[0];
           output = `/data/adb/modules/MagicNet/.cache/webui-payload/${basename}`;
@@ -106,9 +109,9 @@ test("local WireGuard file import is private and never activates until explicitl
           const chunks = command.match(/[a-zA-Z0-9+/]{24,}={0,2}/g);
           fixture.payload += new TextDecoder().decode(Uint8Array.from(atob(chunks.at(-1)), c=>c.charCodeAt(0)));
         } else if (command.includes("wireguard import-file")) {
-          fixture.configured=1; fixture.imports++;
+          fixture.configured=true; fixture.imports++;
         } else if (command.includes("webui payload remove tmp") && command.includes("webui-wireguard-")) fixture.removals++;
-        else if (command.includes("wireguard enable")) { fixture.starts++; fixture.enabled=1; }
+        else if (command.includes("wireguard enable")) { fixture.starts++; fixture.enabled=true; fixture.effective=null; }
         if (output) callback.stdout.emit("data", output);
         callback.emit("exit", 0);
       },0);
@@ -132,6 +135,19 @@ test("local WireGuard file import is private and never activates until explicitl
   await disclosure.getByRole("button",{name:"启用 WireGuard（重启核心）",exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>window.__wg.starts)).toBe(1);
   await expect(disclosure.getByRole("button",{name:"禁用 WireGuard（重启核心）",exact:true})).toBeEnabled();
+  await expect(disclosure.getByText("已启用配置；运行状态待确认。").first()).toBeVisible();
+  await expect(disclosure.getByText("已启用，节点列表可选择 wireguard-import。")).toHaveCount(0);
+  await page.evaluate(()=>{window.__wg.effective=true;});
+  await disclosure.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect(disclosure.getByText("已启用，节点列表可选择 wireguard-import。").first()).toBeVisible();
+  await page.evaluate(()=>{window.__wg.source="provider";window.__wg.effective=false;});
+  await disclosure.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect(disclosure.getByText("服务商配置当前拥有策略；本地 WireGuard 配置暂停适用。").first()).toBeVisible();
+  await expect(disclosure.getByRole("button",{name:"禁用 WireGuard（重启核心）",exact:true})).toBeDisabled();
+  const commands = await page.evaluate(()=>window.__wg.commands);
+  expect(commands.some(command=>command.includes("--json wireguard status"))).toBe(true);
+  expect(commands.some(command=>command.includes("wireguard status")&&!command.includes("--json wireguard status"))).toBe(false);
+
 });
 
 test("empty configuration never reports valid JSON and recovers after edits", async ({ page }, info) => {

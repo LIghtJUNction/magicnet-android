@@ -50,6 +50,11 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
                 .read_to_string(&mut text)
                 .map_err(|_| "Invalid WireGuard text.")?;
             let profile = parse(&text)?;
+            // First import (or replacement after disable) requires an unused
+            // reserved tag. It may not seize a pre-existing user's endpoint.
+            if let Some(config) = read_config(app)? {
+                verify_owned_tag(&config, None)?;
+            }
             save(app, &profile)?;
             println!("WireGuard profile saved locally; enable to use it.");
             Ok(())
@@ -65,6 +70,8 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
             if crate::subscription_config::applied(app)? != Some("magicnet") {
                 return Err("Configuration source is busy or provider-owned.".into());
             }
+            let config = read_config(app)?.ok_or("MagicNet base configuration missing.")?;
+            verify_owned_tag(&config, Some(&old["endpoint"]))?;
             let sole = sole_transport(app)?;
             let was_running = !crate::process::owned_singbox_pids(app)?.is_empty();
             let mut profile = old.clone();
@@ -98,6 +105,101 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
         }
         _ => Err("Usage: cli wireguard {status|import-file <path>|enable|disable}".into()),
     }
+}
+
+fn read_config(app: &App) -> Result<Option<Value>, String> {
+    read_module_text_bounded(app, Path::new(CONFIG), CONFIG_LIMIT)?
+        .map(|text| {
+            serde_json::from_str(&text).map_err(|_| "Invalid MagicNet base configuration.".into())
+        })
+        .transpose()
+}
+
+// A tag reserved by this feature is ownership evidence only if it already
+// matches the endpoint from its persisted profile. First import has no owner.
+fn verify_owned_tag(config: &Value, own: Option<&Value>) -> Result<bool, String> {
+    let conflict =
+        || "The reserved WireGuard tag is already used by another configuration.".to_owned();
+    let outbounds = config["outbounds"]
+        .as_array()
+        .ok_or("Invalid base outbounds.")?;
+    if outbounds.iter().any(|outbound| outbound["tag"] == TAG) {
+        return Err(conflict());
+    }
+    let matches: Vec<_> = config["endpoints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|endpoint| endpoint["tag"] == TAG)
+        .collect();
+    match matches.as_slice() {
+        [endpoint] if own == Some(*endpoint) => Ok(true),
+        [] if !outbounds.iter().any(|outbound| {
+            outbound["type"] == "selector"
+                && (outbound["default"] == TAG
+                    || outbound["outbounds"]
+                        .as_array()
+                        .is_some_and(|members| members.iter().any(|member| *member == TAG)))
+        }) =>
+        {
+            Ok(false)
+        }
+        _ => Err(conflict()),
+    }
+}
+
+/// Availability of this local profile in one observed, module-owned live
+/// core. A matching configured/materialized endpoint alone is not proof that
+/// a running core has loaded it. The local API is bounded and loopback-only.
+fn observed_availability(app: &App) -> Option<bool> {
+    let pids = crate::process::owned_singbox_pids(app).ok()?;
+    if pids.is_empty() {
+        return Some(false);
+    }
+    if pids.len() != 1 {
+        return None;
+    }
+    let pid = pids[0].parse().ok()?;
+    let identity = crate::process::live_process_identity(pid).ok()??;
+    let response = crate::local_http::request_with_timeout(
+        &app.api,
+        "GET",
+        "/proxies",
+        "",
+        std::time::Duration::from_secs(2),
+        8 * 1024 * 1024,
+    )
+    .ok()?;
+    let value: Value = serde_json::from_slice(&response).ok()?;
+    let available = value["proxies"].as_object()?.contains_key(TAG);
+    // Reject an observation that crosses an owned-core restart.
+    (crate::process::owned_singbox_pids(app).ok()? == pids
+        && crate::process::live_process_identity(pid).ok()?? == identity)
+        .then_some(available)
+}
+
+pub(crate) fn status(app: &App) -> Result<Value, String> {
+    status_with_observation(app, observed_availability(app))
+}
+
+fn status_with_observation(app: &App, observed: Option<bool>) -> Result<Value, String> {
+    let profile = read_profile(app)?;
+    let enabled = profile.as_ref().is_some_and(|p| p["enabled"] == true);
+    let source = crate::subscription_config::applied(app)?;
+    let materialized = read_config(app).ok().flatten().and_then(|config| {
+        verify_owned_tag(&config, profile.as_ref().map(|p| &p["endpoint"])).ok()
+    });
+    let effective = match observed {
+        Some(false) => Some(false),
+        Some(true) if enabled && source == Some("magicnet") && materialized == Some(true) => {
+            Some(true)
+        }
+        // A matching live tag without established ownership, or API/process
+        // uncertainty, cannot be reported as this profile being effective.
+        _ => None,
+    };
+    Ok(json!({"configured":profile.is_some(),"enabled":enabled,
+        "source":source,"materialized":materialized,"effective":effective}))
 }
 
 // Caller owns config_apply_lock for the complete activation. Snapshot the
@@ -441,6 +543,71 @@ mod tests {
         assert!(command(&app, &args).is_err());
         assert_eq!(std::fs::read(&saved).unwrap(), before);
     }
+    #[test]
+    fn import_and_activation_reject_foreign_reserved_tag_without_mutation() {
+        use std::fs;
+        let app = crate::test_support::temp_app();
+        fs::create_dir_all(app.moddir.join(".config/sing-box")).unwrap();
+        let foreign = json!({"type":"wireguard","tag":TAG,"private_key":"foreign-fixture"});
+        let config = json!({"endpoints":[foreign],"outbounds":[{"type":"selector","tag":"proxy",
+            "outbounds":[TAG,"direct"],"default":TAG},{"type":"direct","tag":"direct"}]});
+        let before = config.to_string();
+        fs::write(app.moddir.join(CONFIG), &before).unwrap();
+        let conf = app.moddir.join("fixture.conf");
+        fs::write(&conf, fixture()).unwrap();
+        let args = ["import-file".to_owned(), conf.to_str().unwrap().to_owned()];
+        assert!(command(&app, &args).is_err());
+        assert!(!app.moddir.join(PROFILE).exists());
+        assert_eq!(fs::read_to_string(app.moddir.join(CONFIG)).unwrap(), before);
+        let profile = parse(&fixture()).unwrap();
+        save(&app, &profile).unwrap();
+        let original_profile = fs::read(app.moddir.join(PROFILE)).unwrap();
+        assert!(command(&app, &["enable".to_owned()]).is_err());
+        assert_eq!(fs::read_to_string(app.moddir.join(CONFIG)).unwrap(), before);
+        assert_eq!(
+            fs::read(app.moddir.join(PROFILE)).unwrap(),
+            original_profile
+        );
+    }
+
+    #[test]
+    fn machine_availability_distinguishes_saved_intent_and_observed_runtime() {
+        use std::fs;
+        let app = crate::test_support::temp_app();
+        fs::create_dir_all(app.moddir.join(".config/sing-box")).unwrap();
+        let mut profile = parse(&fixture()).unwrap();
+        profile["enabled"] = json!(true);
+        save(&app, &profile).unwrap();
+        let config = json!({"outbounds":[{"type":"selector","tag":"proxy","outbounds":[TAG]}],
+            "endpoints":[profile["endpoint"]]});
+        fs::write(app.moddir.join(CONFIG), config.to_string()).unwrap();
+        let pending = status_with_observation(&app, None).unwrap();
+        assert_eq!(pending["enabled"], true);
+        assert_eq!(pending["materialized"], true);
+        assert!(pending["effective"].is_null());
+        assert_eq!(
+            status_with_observation(&app, Some(false)).unwrap()["effective"],
+            false
+        );
+        assert_eq!(
+            status_with_observation(&app, Some(true)).unwrap()["effective"],
+            true
+        );
+        assert!(!pending.to_string().contains(&STANDARD.encode([7u8; 32])));
+        // Provider-owned base is independent; matching persisted intent is not
+        // a verified live MagicNet node in that configuration generation.
+        fs::create_dir_all(app.moddir.join(".state/sing-box/subscription-work")).unwrap();
+        fs::write(
+            app.moddir.join(crate::subscription_config::APPLIED),
+            "provider",
+        )
+        .unwrap();
+        let provider = status_with_observation(&app, Some(true)).unwrap();
+        assert_eq!(provider["source"], "provider");
+        assert_eq!(provider["enabled"], true);
+        assert!(provider["effective"].is_null());
+    }
+
     #[test]
     fn activation_failure_restores_runtime_and_checkpoint_before_recovery() {
         use std::os::unix::fs::{symlink, PermissionsExt};
