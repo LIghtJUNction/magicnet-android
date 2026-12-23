@@ -1,0 +1,86 @@
+name: Refresh verified dependency pins
+on:
+  schedule:
+    - cron: '11 1,7,13,19 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify available updates without committing them
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: magicnet-dependencies
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: github.repository == 'LIghtJUNction/magicnet-android' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: true
+          fetch-depth: 0
+      - name: Validate refresh code
+        run: python3 scripts/test-refresh-dependencies.py -v
+      - name: Select and verify candidate pins
+        id: pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          args=()
+          if [[ "$DRY_RUN" == true ]]; then args+=(--dry-run); fi
+          python3 scripts/refresh-dependencies.py "${args[@]}"
+      - name: Validate rule hook
+        if: steps.pins.outputs.changed == 'true'
+        run: python3 scripts/test-bundled-rules.py
+      - name: Record exact dependency pins
+        if: steps.pins.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse HEAD)
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$base"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git diff --cached --quiet && exit 1
+          git diff --cached --name-only | while IFS= read -r path; do
+            case "$path" in rules|rules-release.json|sing-box|sing-box.version) ;; *) exit 1 ;; esac
+          done
+          git commit -m 'chore(deps): refresh verified MagicNet rules and core'
+          candidate=$(git rev-parse HEAD)
+          git push origin HEAD:refs/heads/main
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$candidate" --method POST \
+            -f state=success -f context=magicnet-dependencies \
+            -f description='Verified immutable dependency pins; full release gates remain required' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  report:
+    needs: refresh
+    if: ${{ !cancelled() && needs.refresh.result == 'failure' && github.repository == 'LIghtJUNction/magicnet-android' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update one failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          title='[automation] MagicNet dependency refresh failed'
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body="The dependency refresh failed. No unverified release was published. Inspect $run."
+          issue=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --limit 100 --search "\"$title\" in:title" --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" -R "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
