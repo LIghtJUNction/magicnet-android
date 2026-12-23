@@ -73,6 +73,7 @@ const COMMANDS: &[CommandSpec] = commands! {
     "hotspot" => hotspot_cmd, "{status|enable|disable|reconcile}";
     "route" => route_cmd, "{list|add-domain <proxy|direct|block|warp> <domain-suffix>|remove-domain <proxy|direct|block|warp> <domain-suffix>|apply}";
     "dns" => dns_cmd, "{status|set <default|cloudflare-doh|cloudflare-dot|cloudflare-udp>|test [domain]|apply}";
+    "wireguard" => crate::wireguard::command, "{status|import-file <path>|enable|disable}";
     "warp" => warp_cmd, "{status|import-file <wireguard-conf-path>|enable|disable|global|rule|apply|test}";
     "sub" => subscription_command, "{update <sing-box|all>|update-all|clear|status|schedule {status|set <off|12|24|48|72>}|user-agent {get|set <base64-value>|clear}|filter {list|set <base64-lines>|clear}|groups set <on|off>|trust {set <base64-lines>|clear}|list|get sing-box|set sing-box <url>|set-file sing-box <base64-lines>|apply-file sing-box <base64-lines>|file [sing-box]}";
     "block" => block_cmd, "{list|enable|disable|community <on|off>|url <http-url>|update|add-domain <suffix>|remove-domain <suffix>|allow-rule <rule>|unallow-rule <rule>|diff|apply}";
@@ -103,6 +104,7 @@ fn is_magicnet_policy_mutation(args: &[String]) -> bool {
             "enable" | "disable" | "set-upstream" | "set-exit" | "clear-upstream" | "clear-exit"
             | "mode" | "select-upstream" | "select-exit",
         )
+        | ("wireguard", "import-file" | "enable" | "disable")
         | ("warp", "import-file" | "enable" | "disable" | "global" | "rule" | "apply")
         | ("hotspot", "enable")
         | ("config-editor", "sync-template" | "sync") => true,
@@ -190,7 +192,7 @@ pub(crate) fn needs_state_reconcile(args: &[String]) -> bool {
         }
         (
             "supervisor" | "transparent" | "network" | "core" | "chain" | "wifi" | "hotspot"
-            | "dns" | "warp",
+            | "dns" | "warp" | "wireguard",
             "" | "status",
         ) => false,
         ("tailscale", "" | "status") => false,

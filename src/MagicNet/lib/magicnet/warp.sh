@@ -64,8 +64,34 @@ magicnet_warp_apply_singbox() {
     return "$_rc"
 }
 
+# The separate local WireGuard slot uses the same configuration lock and
+# atomic private staging path as WARP, without taking over the WARP tag.
+magicnet_wireguard_apply_singbox() (
+    _profile="${MODDIR}/.config/magicnet/wireguard-profile.json"
+    _config="$(magicnet_singbox_config_file)"
+    [ -f "$_config" ] || return 0
+    [ -e "$_profile" ] || return 0
+    [ -f "$_profile" ] && [ ! -L "$_profile" ] || return 1
+    _jq="$(magicnet_require_jq "packaged jq is unavailable; WireGuard apply rejected")" || return 1
+    "$_jq" -e '(.enabled | type == "boolean") and .endpoint.type == "wireguard" and .endpoint.tag == "wireguard-import"' "$_profile" >/dev/null 2>&1 || return 1
+    magicnet_jq_install_config "$_config" "${_config}.magicnet-wireguard.new" "$_jq" --slurpfile profile "$_profile" -e '
+      def remove_wg: map(select(. != "wireguard-import"));
+      if any(.outbounds[]?; .tag == "wireguard-import") then error("reserved tag conflict") else . end
+      | .endpoints = ((.endpoints // []) | map(select(.tag != "wireguard-import")) +
+        (if $profile[0].enabled then [$profile[0].endpoint] else [] end))
+      | if (.endpoints | length) == 0 then del(.endpoints) else . end
+      | .outbounds |= map(
+          if .type == "selector" then
+            .outbounds = ((.outbounds // []) | remove_wg)
+            | if ($profile[0].enabled and (.tag | IN("proxy", "select", "proxy-rule", "final")))
+              then .outbounds += ["wireguard-import"]
+              else if .default == "wireguard-import" then .default = (.outbounds[0] // "direct") else . end end
+          else . end)
+    ' "$_config" 2>/dev/null
+)
+
 magicnet_warp_apply_unlocked() {
-    magicnet_warp_apply_singbox
+    magicnet_warp_apply_singbox && magicnet_wireguard_apply_singbox
 }
 
 magicnet_warp_apply() {

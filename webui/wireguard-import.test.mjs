@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync, mkdirSync, symlinkSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+const shell = readFileSync(new URL("../src/MagicNet/lib/magicnet/warp.sh", import.meta.url), "utf8");
+const bootstrap = readFileSync(new URL("../src/MagicNet/lib/magicnet/singbox_subscribe/bootstrap.sh", import.meta.url), "utf8");
+const ui = readFileSync(new URL("./src/components/pages/WireGuardImportCard.vue", import.meta.url), "utf8");
+assert.match(ui, /type="file" accept="\.conf,text\/plain"/);
+assert.match(ui, /stagePrivatePayload\("tmp",/);
+assert.match(ui, /finally\s*\{\s*if \(!await removePrivatePayload/);
+assert.match(ui, /redactedCliPreview\("wireguard import-file \[private-payload\]"\)/);
+assert.doesNotMatch(ui, /console\.log|localStorage|sessionStorage|fetch\(/);
+const root = mkdtempSync(join(tmpdir(), "magicnet-wireguard-"));
+try {
+  mkdirSync(join(root,"bin"));
+  mkdirSync(join(root,".config","magicnet"),{recursive:true});
+  mkdirSync(join(root,".config","sing-box"),{recursive:true});
+  const jq = spawnSync("sh",["-c","command -v jq"],{encoding:"utf8"});
+  assert.equal(jq.status,0,"jq required for actual materialization regression");
+  symlinkSync(jq.stdout.trim(),join(root,"bin","jq"));
+  const file = join(root,".config","sing-box","config.json");
+  const pfile = join(root,".config","magicnet","wireguard-profile.json");
+  const base = {outbounds:[{tag:"proxy",type:"selector",outbounds:["direct"]},{tag:"final",type:"selector",outbounds:["proxy","warp"],default:"proxy"},{tag:"direct",type:"direct"}],endpoints:[{tag:"warp",type:"wireguard"}],route:{final:"final"},dns:{final:"remote"}};
+  const profile = {enabled:true,endpoint:{tag:"wireguard-import",type:"wireguard",private_key:"fixture-only",address:["10.1.2.3/32"],peers:[{address:"192.0.2.1",port:51820}]}};
+  const apply = () => spawnSync("sh",["-s"],{input:bootstrap+"\n"+shell+"\nmagicnet_wireguard_apply_singbox\n",env:{...process.env,MODDIR:root},encoding:"utf8",timeout:5000});
+  writeFileSync(file,JSON.stringify(base)); writeFileSync(pfile,JSON.stringify(profile),{mode:0o600});
+  for(let i=0;i<2;i++){const r=apply(); assert.equal(r.status,0,r.stderr); assert.equal(r.stdout,"");}
+  const active=JSON.parse(readFileSync(file,"utf8"));
+  assert.deepEqual(active.endpoints,[base.endpoints[0],profile.endpoint]);
+  assert.deepEqual(active.outbounds[0].outbounds,["direct","wireguard-import"]);
+  assert.deepEqual(active.outbounds[1].outbounds,["proxy","warp","wireguard-import"]);
+  assert.deepEqual(active.route,base.route);
+  assert.deepEqual(active.dns,base.dns);
+  assert.equal(active.outbounds[1].default,"proxy");
+  assert.equal(statSync(file).mode & 0o777,0o600);
+  writeFileSync(pfile,JSON.stringify({...profile,enabled:false}));
+  assert.equal(apply().status,0);
+  assert.deepEqual(JSON.parse(readFileSync(file,"utf8")),base);
+  writeFileSync(pfile,"{\"enabled\":true,\"endpoint\":{\"private_key\":\"fixture-only\"}}");
+  const before=readFileSync(file,"utf8");
+  const bad=apply(); assert.notEqual(bad.status,0); assert.doesNotMatch(bad.stderr,/fixture-only/);
+  assert.equal(readFileSync(file,"utf8"),before);
+} finally { rmSync(root,{recursive:true,force:true}); }

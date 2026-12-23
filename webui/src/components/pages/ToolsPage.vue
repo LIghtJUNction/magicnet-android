@@ -17,6 +17,7 @@ import McpToolsCard from "./McpToolsCard.vue";
 import NetworkPolicyCard from "./NetworkPolicyCard.vue";
 import PlayNetworkRecoveryCard from "./PlayNetworkRecoveryCard.vue";
 import NetworkSnapshotPanel from "./NetworkSnapshotPanel.vue";
+import WireGuardImportCard from "./WireGuardImportCard.vue";
 import WarpRouteRulesPanel from "./WarpRouteRulesPanel.vue";
 import { summarizeBackupPayload } from "./backupPayloadSummary";
 import type { PendingToolAction } from "./toolActions";
@@ -347,6 +348,7 @@ function selectWarpGlobal(enabled: boolean): void {
       </section>
       <section class="tools-group" aria-labelledby="tools-config-heading">
         <header class="tools-group-heading"><h3 id="tools-config-heading">{{ t("配置") }}</h3></header>
+      <SectionDisclosure title="WireGuard / NordVPN"><WireGuardImportCard /></SectionDisclosure>
       <SectionDisclosure :title="t('WARP 出站')">
 
       <Card class="grid gap-3">

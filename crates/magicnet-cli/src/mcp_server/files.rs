@@ -180,6 +180,7 @@ fn private_module_path(relative: &Path) -> bool {
             "subscription.local",
             "warp.conf",
             "warp-endpoint.json",
+            "wireguard-profile.json",
             "singbox-config-repo.conf",
             "config-override.json",
             "config-override-active.json",
@@ -314,6 +315,11 @@ mod tests {
         )
         .unwrap();
         fs::write(
+            root.join(".config/magicnet/wireguard-profile.json"),
+            "{\"private_key\":\"hidden\"}",
+        )
+        .unwrap();
+        fs::write(
             root.join(".config/magicnet/module-update.conf"),
             "schema=1\naction=check\nrequest_id=request_1234\n",
         )
@@ -349,6 +355,8 @@ mod tests {
             ".config/magicnet/mcp.conf",
             ".config/magicnet/.env",
             ".config/magicnet/warp-endpoint.json",
+            ".config/magicnet/wireguard-profile.json",
+            ".config/magicnet/wireguard-profile.json.bak",
             ".config/magicnet/module-update.conf",
             ".config/magicnet/wifi-ssid.list",
             ".config/magicnet/wifi-bssid.list",
