@@ -259,7 +259,7 @@ PY
         self.assertEqual(json.loads((self.root / 'update.json').read_text()), selected)
         self.assertEqual(selected['version'], 'v1.9.0')
         self.assertEqual(selected['versionCode'], 10700)
-        self.assertIn('/releases/download/v1.9.0/magicnet_installer.zip', selected['zipUrl'])
+        self.assertIn('/releases/download/v1.9.0/MagicNet-full.zip', selected['zipUrl'])
         self.assertEqual(self.git('rev-parse', 'HEAD'), self.sha)
 
     def test_kam_metadata_drift_is_not_hidden_by_updater_restore(self):

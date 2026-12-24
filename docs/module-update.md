@@ -60,6 +60,12 @@ and sanitized messages; neither command output nor download URLs are exposed.
 
 ## Download and package trust
 
+External module managers and repositories use the full offline `MagicNet-full.zip`
+via the versioned update feed. The in-app updater independently selects the
+verified `MagicNet-core.zip`; the existing component installer reuses files
+whose content matches the new manifest and downloads only missing or changed
+components. The core alias names remain available for manual installation.
+
 Only the official GitHub latest **non-draft, non-prerelease** release is queried.
 The tag must be a bounded stable version. The core asset name is exactly
 `MagicNet-core.zip`, and checksum asset exactly `SHA256SUMS`, with fixed official
