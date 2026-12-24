@@ -11,11 +11,10 @@ for (const copy of [
   "支持项目",
   "MagicNet 由个人维护",
   "提交 Issue、Pull Request、建议或测试结果",
-  "提供独立的 AI API 服务",
-  "是否使用完全自愿",
-  "不使用不会影响 MagicNet 的任何功能",
-  "服务收入会用于项目维护",
-  "了解外部服务",
+  "同作者开源项目 SSMCP",
+  "使用 SSMCP 完全自愿",
+  "不影响 MagicNet 的任何功能",
+  "访问 SSMCP 官网",
 ]) {
   assert.match(note, new RegExp(copy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 }
@@ -23,7 +22,8 @@ for (const copy of [
 assert.match(note, /<details[\s\S]*:aria-label="t\('MagicNet 开源支持说明'\)"/);
 assert.doesNotMatch(note, /<details[^>]*\sopen(?:\s|=|>)/);
 assert.match(note, /<summary[\s\S]*支持项目/);
-assert.match(note, /href="https:\/\/api\.lmm\.best\/"/);
+assert.match(note, /href="https:\/\/ssmcp\.lmm\.best\/"/);
+assert.doesNotMatch(note, /api\.lmm\.best|TokenNotIncluded|AI API 服务/);
 assert.match(note, /target="_blank"/);
 assert.match(note, /rel="noopener noreferrer"/);
 

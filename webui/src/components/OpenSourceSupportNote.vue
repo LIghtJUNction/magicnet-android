@@ -17,19 +17,19 @@ import { t } from "@/i18n";
     <div class="border-t border-[var(--mn-border)] px-4 py-4 sm:px-5">
       <div class="max-w-3xl space-y-3 leading-6">
         <p>{{ t("MagicNet 由个人维护。提交 Issue、Pull Request、建议或测试结果，都能直接帮助项目。") }}</p>
-        <p>{{ t("项目也提供独立的 AI API 服务。是否使用完全自愿，不使用不会影响 MagicNet 的任何功能；服务收入会用于项目维护。") }}</p>
+        <p>{{ t("同作者开源项目 SSMCP，支持在设备之间共享经过授权的文件和 MCP 资源。使用 SSMCP 完全自愿，不影响 MagicNet 的任何功能。") }}</p>
         <a
           class="inline-flex min-h-11 items-center font-medium text-[var(--mn-primary-strong)] underline underline-offset-4"
-          href="https://api.lmm.best/"
+          href="https://ssmcp.lmm.best/"
           target="_blank"
           rel="noopener noreferrer"
-        >{{ t("了解外部服务") }}</a>
+        >{{ t("访问 SSMCP 官网") }}</a>
         <a
           class="ml-4 inline-flex min-h-11 items-center font-medium text-[var(--mn-primary-strong)] underline underline-offset-4"
-          href="https://github.com/TokenNotIncluded/api.lmm.best"
+          href="https://github.com/LIghtJUNction/ssmcp"
           target="_blank"
           rel="noopener noreferrer"
-        >TokenNotIncluded / api.lmm.best</a>
+        >SSMCP · GitHub</a>
       </div>
     </div>
   </details>
