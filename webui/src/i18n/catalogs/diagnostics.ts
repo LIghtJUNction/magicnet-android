@@ -261,7 +261,6 @@ export default {
   "同作者开源项目": ["Open source from the same developer", "Открытый проект того же автора"],
   "连接 AI 智能体与设备": ["Connect AI agents to devices", "Подключайте ИИ-агентов к устройствам"],
   "按授权共享跨设备文件、命令和 MCP 工具。支持自托管中继。": ["Share permitted files, commands, and MCP tools across devices, with self-hosted relay support.", "Предоставляйте разрешённый доступ к файлам, командам и MCP-инструментам на разных устройствах. Поддерживаются собственные ретрансляторы."],
-  "在 GitHub 了解项目": ["Explore on GitHub", "Подробнее на GitHub"],
   "展开": ["Expand", "Развернуть"],
   "MagicNet 由个人维护。提交 Issue、Pull Request、建议或测试结果，都能直接帮助项目。": ["MagicNet is maintained by an individual. Issues, pull requests, suggestions, and test results all help the project.", "MagicNet поддерживается одним разработчиком. Сообщения о проблемах, запросы на изменения, предложения и результаты тестов помогают проекту."],
   "同作者开源项目 SSMCP，支持在设备之间共享经过授权的文件和 MCP 资源。使用 SSMCP 完全自愿，不影响 MagicNet 的任何功能。": ["SSMCP is an open-source project from the same developer for sharing authorized files and MCP resources across devices. Using SSMCP is optional and does not affect MagicNet features.", "SSMCP — открытый проект того же разработчика для обмена разрешёнными файлами и ресурсами MCP между устройствами. Использование SSMCP добровольно и не влияет на функции MagicNet."],

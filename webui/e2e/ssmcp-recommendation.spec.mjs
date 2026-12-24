@@ -1,9 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-const destination = "https://github.com/LIghtJUNction/ssmcp";
+const destination = "https://ssmcp.lmm.best/";
 
 test("SSMCP is discoverable from tools and setup and opens only when requested", async ({ page, context }) => {
   let requested = 0;
+  let oldLinkRequests = 0;
+  await context.route("https://github.com/LIghtJUNction/ssmcp", async route => {
+    oldLinkRequests += 1;
+    await route.abort();
+  });
   await context.route(destination, async route => {
     requested += 1;
     expect(route.request().headers().referer).toBeUndefined();
@@ -19,11 +24,14 @@ test("SSMCP is discoverable from tools and setup and opens only when requested",
   const link = tools.locator(".mn-ssmcp-note");
   await expect(link).toBeVisible();
   await expect(link).toContainText("连接 AI 智能体与设备");
-  for (const [lang, title] of [["en", "Connect AI agents to devices"], ["ru", "Подключайте ИИ-агентов к устройствам"], ["zh-CN", "连接 AI 智能体与设备"]]) {
+  await expect(link).toHaveAttribute("href", destination);
+  for (const [lang, title, cta] of [["en", "Connect AI agents to devices", "Visit the SSMCP website"], ["ru", "Подключайте ИИ-агентов к устройствам", "Посетить сайт SSMCP"], ["zh-CN", "连接 AI 智能体与设备", "访问 SSMCP 官网"]]) {
     await tools.locator("select").selectOption(lang);
     await expect(link).toContainText(title);
+    await expect(link).toContainText(cta);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(requested).toBe(0);
   const bounds = await link.boundingBox();
   expect(bounds.height).toBeGreaterThanOrEqual(44);
   const popupPromise = page.waitForEvent("popup");
@@ -39,6 +47,9 @@ test("SSMCP is discoverable from tools and setup and opens only when requested",
   const input = setup.getByRole("textbox");
   const subscription = "https://example.invalid/fixture";
   await input.fill(subscription);
+  await expect(setup.locator(".mn-ssmcp-note")).toHaveAttribute("href", destination);
+  await expect(setup.locator(".mn-ssmcp-note")).toContainText("访问 SSMCP 官网");
+  expect(requested).toBe(1);
   const setupPopupPromise = page.waitForEvent("popup");
   await setup.locator(".mn-ssmcp-note").click();
   const setupPopup = await setupPopupPromise;
@@ -49,4 +60,5 @@ test("SSMCP is discoverable from tools and setup and opens only when requested",
   await setup.getByRole("button", { name: "取消", exact: true }).click();
   await expect(page.locator(".mn-control")).toBeVisible();
   expect(requested).toBe(2);
+  expect(oldLinkRequests).toBe(0);
 });
