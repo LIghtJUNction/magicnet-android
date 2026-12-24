@@ -38,7 +38,7 @@ def updater(version, code):
     base = f"https://github.com/{REPOSITORY}"
     return {"changelog": f"{base}/blob/main/docs/releases/{version}.md",
             "version": version, "versionCode": code,
-            "zipUrl": f"{base}/releases/download/{version}/magicnet_installer.zip"}
+            "zipUrl": f"{base}/releases/download/{version}/MagicNet-full.zip"}
 
 
 def fields(text):
