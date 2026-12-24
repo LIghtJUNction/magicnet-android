@@ -47,8 +47,9 @@ try {
       assert.equal(await page.locator('#status').textContent(), '');
       assert.equal(await page.locator('#telegram').getAttribute('href'), 'https://t.me/magicnet_group');
       assert.equal(await page.locator('#discord').getAttribute('href'), 'https://discord.gg/asRwgK9FpA');
-      assert.equal(await page.locator('#ssmcp-project').getAttribute('href'), 'https://github.com/LIghtJUNction/ssmcp');
+      assert.equal(await page.locator('#ssmcp-project').getAttribute('href'), 'https://ssmcp.lmm.best/');
       assert.ok(await page.locator('#ssmcp-project').isVisible());
+      assert.equal(await page.locator('a[href*="api.lmm.best"], a[href*="TokenNotIncluded"]').count(), 0);
       for (const element of await page.locator('a, button, textarea, select').all()) {
         if (!await element.isVisible()) continue;
         const box = await element.boundingBox();
@@ -74,7 +75,7 @@ try {
   await page.locator('#language').selectOption('zh');
   const value = 'https://feed.example.test/subscription';
   await page.locator('#subscription').fill(value);
-  for (const [selector, destination] of [['#telegram', 'https://t.me/magicnet_group'], ['#discord', 'https://discord.gg/asRwgK9FpA'], ['#ssmcp-project', 'https://github.com/LIghtJUNction/ssmcp']]) {
+  for (const [selector, destination] of [['#telegram', 'https://t.me/magicnet_group'], ['#discord', 'https://discord.gg/asRwgK9FpA'], ['#ssmcp-project', 'https://ssmcp.lmm.best/']]) {
     let clicked = false;
     await context.route(destination + '**', async route => {
       clicked = true;
