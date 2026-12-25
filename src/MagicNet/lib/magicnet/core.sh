@@ -272,6 +272,23 @@ magicnet_startup_capture_kernel_routes() (
 )
 
 magicnet_start_singbox_ready_unlocked() {
+    MAGICNET_START_SINGBOX_ALREADY_RUNNING=0
+    if magicnet_kernel_running; then
+        _ready_running_rc=0
+    else
+        _ready_running_rc=$?
+    fi
+    case "$_ready_running_rc" in
+    0)
+        MAGICNET_START_SINGBOX_ALREADY_RUNNING=1
+        return 0
+        ;;
+    1) ;;
+    *)
+        magicnet_warn "sing-box process discovery is indeterminate; start aborted."
+        return 2
+        ;;
+    esac
     if magicnet_start_singbox_unlocked; then
         :
     else
@@ -306,7 +323,7 @@ magicnet_start_singbox_ready() {
 }
 
 magicnet_kernel_running() {
-    if magicnet_cmd_exists sing-box; then
+    if command -v magicnet_cmd_exists >/dev/null 2>&1 && magicnet_cmd_exists sing-box; then
         import __singbox__
         if is_singbox_running >/dev/null 2>&1; then
             _kernel_status_rc=0
@@ -376,6 +393,28 @@ magicnet_kernel_start_preamble() {
     return 0
 }
 
+magicnet_disable_stale_dns_for_start_unlocked() {
+    if magicnet_kernel_running; then
+        _stale_dns_running_rc=0
+    else
+        _stale_dns_running_rc=$?
+    fi
+    case "$_stale_dns_running_rc" in
+    0)
+        MAGICNET_START_SINGBOX_ALREADY_RUNNING=1
+        return 0
+        ;;
+    1) ;;
+    *)
+        magicnet_warn "sing-box process discovery is indeterminate; network teardown and start aborted."
+        return 2
+        ;;
+    esac
+    magicnet_disable_dns_capture || true
+    magicnet_disable_dns_leak_guard || true
+    return 0
+}
+
 magicnet_start_kernel() {
     magicnet_detach_pid_from_app_cgroup "$$" ||
         magicnet_warn "Failed to detach the core launcher from the caller cgroup."
@@ -395,8 +434,15 @@ magicnet_start_kernel() {
     esac
 
     magicnet_dns_capture_preflight || return 1
-    magicnet_disable_dns_capture || true
-    magicnet_disable_dns_leak_guard || true
+    MAGICNET_START_SINGBOX_ALREADY_RUNNING=0
+    if command -v magicnet_with_sub_config_lock >/dev/null 2>&1; then
+        magicnet_with_sub_config_lock magicnet_disable_stale_dns_for_start_unlocked || return $?
+    else
+        magicnet_disable_stale_dns_for_start_unlocked || return $?
+    fi
+    if [ "${MAGICNET_START_SINGBOX_ALREADY_RUNNING:-0}" = 1 ]; then
+        return 0
+    fi
     magicnet_require_subscription_or_stop || return 1
 
     if command -v magicnet_hotspot_startup_snapshot_prepare >/dev/null 2>&1; then
@@ -404,9 +450,13 @@ magicnet_start_kernel() {
             magicnet_warn "Hotspot discovery snapshot failed; falling back to live discovery."
     fi
 
+    MAGICNET_START_SINGBOX_ALREADY_RUNNING=0
     if magicnet_start_singbox_ready; then
         command -v magicnet_hotspot_startup_snapshot_clear >/dev/null 2>&1 &&
             magicnet_hotspot_startup_snapshot_clear
+        if [ "${MAGICNET_START_SINGBOX_ALREADY_RUNNING:-0}" = 1 ]; then
+            return 0
+        fi
         magicnet_singbox_record_runtime_fingerprint ||
             magicnet_warn "Failed to record the running sing-box configuration fingerprint."
         # Startup already materialized hotspot policy before launching sing-box.

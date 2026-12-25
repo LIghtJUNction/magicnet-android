@@ -258,4 +258,58 @@ SH
     if magicnet_start_singbox_ready_unlocked >/dev/null 2>&1; then fail 'rollback reported success'; fi
     [ -f "$WORK/stopped" ] || fail 'genuine post-start failure did not stop the core'
 )
+# Concurrent boot hooks (service.sh + boot-completed.sh) must not duplicate
+# post-start DNS setup/notifications or tear down DNS after the winner starts.
+(
+    # shellcheck disable=SC1091
+    . "$ROOT/src/MagicNet/lib/magicnet/core.sh"
+    magicnet_kernel_running() { return 0; }
+    magicnet_start_singbox_unlocked() { fail 'already-running ready path relaunched core'; }
+    magicnet_kernel_route_state_capture() { fail 'already-running ready path recaptured routes'; }
+    magicnet_after_kernel_start_unlocked() { fail 'already-running ready path re-ran post-start network setup'; }
+    magicnet_singbox_save_last_good() { fail 'already-running ready path re-saved last good'; }
+    magicnet_start_singbox_ready_unlocked || fail 'already-running ready path returned failure'
+    [ "${MAGICNET_START_SINGBOX_ALREADY_RUNNING:-0}" = 1 ] || fail 'already-running flag not set'
+)
+
+(
+    # shellcheck disable=SC1091
+    . "$ROOT/src/MagicNet/lib/magicnet/core.sh"
+    MODDIR="$WORK/concurrent-ready"
+    mkdir -p "$MODDIR"
+    printf '#!/bin/sh\nprintf replay >>"%s/side-effects"\n' "$MODDIR" >"$MODDIR/cli"
+    chmod +x "$MODDIR/cli"
+    magicnet_detach_pid_from_app_cgroup() { :; }
+    magicnet_kernel_start_preamble() { :; }
+    magicnet_kernel_running() { [ -e "$MODDIR/core-live" ]; }
+    magicnet_dns_capture_preflight() { return 0; }
+    magicnet_with_sub_config_lock() { "$@"; }
+    magicnet_disable_dns_capture() { :; }
+    magicnet_disable_dns_leak_guard() { :; }
+    magicnet_require_subscription_or_stop() { : >"$MODDIR/core-live"; }
+    magicnet_after_kernel_start_unlocked() { printf 'post-start\n' >>"$MODDIR/side-effects"; }
+    magicnet_singbox_record_runtime_fingerprint() { printf 'fingerprint\n' >>"$MODDIR/side-effects"; }
+    magicnet_notify() { printf 'notify\n' >>"$MODDIR/side-effects"; }
+    magicnet_start_kernel || fail 'concurrent already-running start returned failure'
+    [ ! -s "$MODDIR/side-effects" ] || fail 'concurrent loser duplicated post-start/replay/notify side effects'
+)
+
+(
+    # shellcheck disable=SC1091
+    . "$ROOT/src/MagicNet/lib/magicnet/core.sh"
+    MODDIR="$WORK/concurrent-dns-teardown"
+    mkdir -p "$MODDIR"
+    magicnet_detach_pid_from_app_cgroup() { :; }
+    magicnet_kernel_start_preamble() { :; }
+    magicnet_kernel_running() { [ -e "$MODDIR/core-live" ]; }
+    magicnet_dns_capture_preflight() { return 0; }
+    # Simulate another starter finishing while this caller waited for config.lock.
+    magicnet_with_sub_config_lock() { : >"$MODDIR/core-live"; "$@"; }
+    magicnet_disable_dns_capture() { printf 'dns-disable\n' >>"$MODDIR/teardown"; }
+    magicnet_disable_dns_leak_guard() { printf 'guard-disable\n' >>"$MODDIR/teardown"; }
+    magicnet_require_subscription_or_stop() { fail 'loser continued past already-running DNS guard'; }
+    magicnet_start_kernel || fail 'loser after lock wait returned failure'
+    [ ! -s "$MODDIR/teardown" ] || fail 'concurrent loser tore down live DNS capture/guard after winner started'
+)
+
 printf '%s\n' 'startup network safety regressions passed'
