@@ -48,6 +48,7 @@ case "${ACTION:-enable}" in
     disable) magicnet_disable_dns_capture ;;
     post-start) magicnet_after_kernel_start_deferred_unlocked ;;
     preflight) magicnet_dns_capture_preflight ;;
+    reconcile-order) magicnet_dns_capture_reconcile_order ;;
     capabilities) magicnet_dns_capture_capabilities ;;
     start)
         . "${NETWORK_SOURCE%/*}/core.sh"
@@ -261,6 +262,33 @@ class DNSOutputOrder(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(state["iptables"], again["iptables"])
             self.assertEqual(state["ip6tables"], again["ip6tables"])
+
+    def test_reconcile_order_moves_displaced_jump_without_touching_clean_or_absent(self):
+        for shell in SHELLS:
+            result, state = self.run_installer(initial(), shell)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assert_captured(state)
+            # Clean order: zero writes.
+            state["calls"] = []
+            result, clean = self.run_installer(state, shell, ACTION="reconcile-order")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for call in clean["calls"]:
+                self.assertNotIn(call[3], ("-A", "-D", "-I", "-N", "-F", "-X"), call)
+            # Displaced behind sing-box-output (live phk110 v1.9.28 boot race): repaired to position 1.
+            for family in ("iptables", "ip6tables"):
+                state[family]["OUTPUT"].remove(["-j", "sing-box-output"])
+                state[family]["OUTPUT"].insert(0, ["-j", "sing-box-output"])
+            state["calls"] = []
+            result, repaired = self.run_installer(state, shell, ACTION="reconcile-order")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assert_captured(repaired)
+            # Absent jump: untouched (never speculatively re-attaches when disabled).
+            absent = initial(stale=False)
+            absent["calls"] = []
+            result, untouched = self.run_installer(absent, shell, ACTION="reconcile-order")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for call in untouched["calls"]:
+                self.assertNotIn(call[3], ("-A", "-D", "-I", "-N", "-F", "-X"), call)
 
     def test_cloudflare_udp_profile_repairs_core_reordering(self):
         for shell in SHELLS:

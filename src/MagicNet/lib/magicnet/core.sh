@@ -489,7 +489,12 @@ magicnet_ensure_kernel() {
         _ensure_running_rc=$?
     fi
     case "$_ensure_running_rc" in
-    0) return 0 ;;
+    0)
+        if command -v magicnet_dns_capture_reconcile_order >/dev/null 2>&1; then
+            magicnet_dns_capture_reconcile_order || true
+        fi
+        return 0
+        ;;
     1) ;;
     *) return 2 ;;
     esac

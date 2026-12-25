@@ -355,6 +355,57 @@ magicnet_dns_capture_remove_output_jumps() (
             -p "$_dns_jump_proto" --dport 53 -j magicnet-dns-output || return $?
     done
 )
+magicnet_dns_capture_reconcile_order_family() (
+    _order_cmd="$1"
+    _order_rc=0
+    _order_output="$("$_order_cmd" -t nat -S OUTPUT 2>/dev/null)" || _order_rc=$?
+    case "$_order_rc" in 0) ;; 1) return 0 ;; *) return 2 ;; esac
+    _order_awk_rc=0
+    printf '%s\n' "$_order_output" | awk '
+        $1=="-A" { n++; if(n==1 && $0=="-A OUTPUT -j magicnet-dns-output") first=1 }
+        /-j magicnet-dns-output( |$)/ { jumps++ }
+        END {
+            if (jumps == 0) exit 3
+            if (first && jumps == 1) exit 0
+            exit 1
+        }
+    ' || _order_awk_rc=$?
+    case "$_order_awk_rc" in
+    0 | 3) return 0 ;;
+    1)
+        magicnet_dns_capture_prepend_jump "$_order_cmd" || return 1
+        magicnet_log "Repaired DNS capture OUTPUT jump order"
+        return 0
+        ;;
+    *) return 2 ;;
+    esac
+)
+
+magicnet_dns_capture_reconcile_order() {
+    _order_mode="$(magicnet_transparent_mode 2>/dev/null || true)"
+    [ "$_order_mode" = tun ] || {
+        unset _order_mode
+        return 0
+    }
+    unset _order_mode
+    magicnet_dns_capture_enabled || return 0
+    magicnet_dns_capture_reconcile_order_family magicnet_iptables_cmd || return $?
+    _order_ipv6_mode="$(magicnet_ipv6_mode 2>/dev/null || printf '%s\n' prefer_ipv4)"
+    if [ "$_order_ipv6_mode" != ipv4_only ]; then
+        _order_probe_rc=0
+        magicnet_xtables_table_probe ip6tables nat || _order_probe_rc=$?
+        if [ "$_order_probe_rc" -eq 0 ]; then
+            magicnet_dns_capture_reconcile_order_family magicnet_ip6tables_cmd || {
+                unset _order_ipv6_mode _order_probe_rc
+                return 1
+            }
+        fi
+        unset _order_probe_rc
+    fi
+    unset _order_ipv6_mode
+    return 0
+}
+
 magicnet_dns_capture_prepend_jump() (
     _dns_prepend_cmd="$1"
     magicnet_dns_capture_remove_output_jumps "$_dns_prepend_cmd" || return $?
