@@ -82,4 +82,13 @@ printf '123:456:subscription-refresh-v1:new-boot-2222\n' >"$fixture/owner"
 assert_status 1 magicnet_subscription_refresh_stop
 test ! -e "$fixture/reaped"
 
+# Overdue subscription status must clamp initial delay to 60s without relying
+# on GNU awk extensions rejected by Android one-true-awk.
+MODDIR="$fixture"; mkdir -p "$MODDIR/.state/sing-box"
+printf 'attempt_epoch=1700000000\nsuccess_epoch=1700000010\n' >"$MODDIR/.state/sing-box/subscription-status"
+delay_overdue=$(magicnet_subscription_refresh_initial_delay 43200 1700100000)
+test "$delay_overdue" = "60"
+delay_remaining=$(magicnet_subscription_refresh_initial_delay 43200 1700010010)
+test "$delay_remaining" = "33200"
+
 printf 'subscription stop safety tests passed\n'

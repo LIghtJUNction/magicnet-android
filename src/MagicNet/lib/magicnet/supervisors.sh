@@ -1258,7 +1258,8 @@ magicnet_subscription_refresh_initial_delay() (
                 printf "%.0f\n", interval
             } else {
                 remaining = interval - (now - last)
-                printf "%.0f\n", remaining < 60 ? 60 : remaining
+                if (remaining < 60) remaining = 60
+                printf "%.0f\n", remaining
             }
         }
     ' "$_status" 2>/dev/null) || _delay="$_interval"
@@ -1281,7 +1282,25 @@ magicnet_subscription_refresh_status() {
     return "$_refresh_status_rc"
 }
 
+magicnet_subscription_refresh_locked() {
+    if command -v magicnet_metadata_guard >/dev/null 2>&1 &&
+        command -v magicnet_supervisor_locked_worker >/dev/null 2>&1; then
+        _refresh_lock_dir=$(magicnet_subscription_refresh_state_dir)
+        mkdir -p "$_refresh_lock_dir" || return 1
+        magicnet_metadata_guard "${_refresh_lock_dir}/magicnet-subscription-refresh.lifecycle.lock" \
+            100 magicnet_supervisor_locked_worker "$@"
+        _refresh_lock_rc=$?
+        unset _refresh_lock_dir
+        return "$_refresh_lock_rc"
+    fi
+    "$@"
+}
+
 magicnet_subscription_refresh_stop() {
+    magicnet_subscription_refresh_locked magicnet_subscription_refresh_stop_unlocked
+}
+
+magicnet_subscription_refresh_stop_unlocked() {
     _refresh_stop_owner=$(magicnet_subscription_refresh_owner_file)
     if [ ! -f "$_refresh_stop_owner" ]; then
         if magicnet_subscription_refresh_loop_pids >/dev/null 2>&1; then
@@ -1394,14 +1413,18 @@ magicnet_subscription_refresh_reap_state() {
 }
 
 magicnet_subscription_refresh_start() {
+    magicnet_subscription_refresh_locked magicnet_subscription_refresh_start_unlocked
+}
+
+magicnet_subscription_refresh_start_unlocked() {
     _refresh_hours=$(magicnet_subscription_schedule_interval)
     if [ "$_refresh_hours" = "off" ]; then
-        magicnet_subscription_refresh_stop >/dev/null 2>&1 || true
+        magicnet_subscription_refresh_stop_unlocked >/dev/null 2>&1 || true
         unset _refresh_hours
         return 0
     fi
     if command -v magicnet_module_disabled >/dev/null 2>&1 && magicnet_module_disabled; then
-        magicnet_subscription_refresh_stop >/dev/null 2>&1 || true
+        magicnet_subscription_refresh_stop_unlocked >/dev/null 2>&1 || true
         unset _refresh_hours
         return 0
     fi
