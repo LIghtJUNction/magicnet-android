@@ -65,4 +65,21 @@ for reap_rc in 0 1 2; do
     test -f "$fixture/reaped"
 done
 
+# Cross-boot owner records (recorded boot_id != current boot_id) are guaranteed
+# dead metadata from an earlier boot and must be reclaimed even when the new
+# boot has reused the same PID for an unrelated process.
+rm -f "$fixture/reaped"
+printf '123:456:subscription-refresh-v1:old-boot-1111\n' >"$fixture/owner"
+magicnet_subscription_refresh_boot_id() { printf '%s\n' 'new-boot-2222'; }
+pid_state_rc=0
+reap_rc=0
+assert_status 0 magicnet_subscription_refresh_stop
+test -f "$fixture/reaped"
+
+# Same-boot live PID mismatch must still refuse to reap.
+rm -f "$fixture/reaped"
+printf '123:456:subscription-refresh-v1:new-boot-2222\n' >"$fixture/owner"
+assert_status 1 magicnet_subscription_refresh_stop
+test ! -e "$fixture/reaped"
+
 printf 'subscription stop safety tests passed\n'

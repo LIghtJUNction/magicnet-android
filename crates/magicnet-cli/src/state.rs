@@ -553,11 +553,34 @@ fn inspect_process_owner(
     }) else {
         return "unknown";
     };
+    let recorded_boot = match fields.next() {
+        None => None,
+        Some(value)
+            if marker.is_some()
+                && !value.is_empty()
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-') =>
+        {
+            Some(value)
+        }
+        Some(_) => return "unknown",
+    };
     if fields.next().is_some() {
         return "unknown";
     }
     if marker.is_some_and(|expected| token != expected) {
         return "stale";
+    }
+    if let Some(recorded_boot) = recorded_boot {
+        if let Ok(current_boot) =
+            read_proc_text_bounded(&proc_root.join("sys/kernel/random/boot_id"), 128)
+        {
+            let current_boot = current_boot.trim();
+            if !current_boot.is_empty() && current_boot != recorded_boot {
+                return "stale";
+            }
+        }
     }
     let proc_dir = proc_root.join(pid.to_string());
     match proc_dir.try_exists() {
@@ -1160,6 +1183,48 @@ mod tests {
         std::os::unix::fs::symlink(root.join("missing"), &owner).unwrap();
         assert_eq!(
             super::inspect_process_owner(&owner, None, None, &proc_root),
+            "unknown"
+        );
+        fs::remove_file(&owner).unwrap();
+
+        // Cross-boot owner record must be classified as stale even if the PID
+        // and starttime happen to collide in the new boot.
+        fs::create_dir_all(proc_root.join("sys/kernel/random")).unwrap();
+        fs::write(
+            proc_root.join("sys/kernel/random/boot_id"),
+            "new-boot-uuid-2222\n",
+        )
+        .unwrap();
+        fs::write(
+            proc_root.join("123/stat"),
+            "123 (sh) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 456 0 0\n",
+        )
+        .unwrap();
+        fs::write(
+            &owner,
+            "123:456:subscription-refresh-v1:old-boot-uuid-1111\n",
+        )
+        .unwrap();
+        assert_eq!(
+            super::inspect_process_owner(&owner, Some("subscription-refresh-v1"), None, &proc_root),
+            "stale"
+        );
+        fs::write(
+            &owner,
+            "123:456:subscription-refresh-v1:new-boot-uuid-2222\n",
+        )
+        .unwrap();
+        assert_eq!(
+            super::inspect_process_owner(&owner, Some("subscription-refresh-v1"), None, &proc_root),
+            "active"
+        );
+        fs::write(
+            &owner,
+            "123:456:subscription-refresh-v1:new-boot-uuid-2222:extra\n",
+        )
+        .unwrap();
+        assert_eq!(
+            super::inspect_process_owner(&owner, Some("subscription-refresh-v1"), None, &proc_root),
             "unknown"
         );
         fs::remove_dir_all(root).unwrap();

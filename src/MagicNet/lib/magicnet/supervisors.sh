@@ -879,12 +879,63 @@ magicnet_subscription_refresh_wait_for_identity() {
     return 1
 }
 
+magicnet_subscription_refresh_boot_id() {
+    _refresh_boot_file="$(magicnet_subscription_refresh_proc_root)/sys/kernel/random/boot_id"
+    [ -f "$_refresh_boot_file" ] || {
+        unset _refresh_boot_file
+        return 1
+    }
+    _refresh_boot_val=$(sed -n '1p' "$_refresh_boot_file" 2>/dev/null | tr -d '[:space:]')
+    unset _refresh_boot_file
+    case "$_refresh_boot_val" in
+    '' | *[!A-Za-z0-9-]*)
+        unset _refresh_boot_val
+        return 1
+        ;;
+    esac
+    printf '%s
+' "$_refresh_boot_val"
+    unset _refresh_boot_val
+    return 0
+}
+
+magicnet_subscription_refresh_owner_from_previous_boot() {
+    _refresh_prev_boot="$1"
+    [ -n "$_refresh_prev_boot" ] || {
+        unset _refresh_prev_boot
+        return 1
+    }
+    _refresh_curr_boot=$(magicnet_subscription_refresh_boot_id 2>/dev/null) || {
+        unset _refresh_prev_boot _refresh_curr_boot
+        return 1
+    }
+    if [ "$_refresh_prev_boot" != "$_refresh_curr_boot" ]; then
+        unset _refresh_prev_boot _refresh_curr_boot
+        return 0
+    fi
+    unset _refresh_prev_boot _refresh_curr_boot
+    return 1
+}
+
 magicnet_subscription_refresh_owner_parse() {
     _refresh_owner_record="$1"
     _refresh_owner_pid=${_refresh_owner_record%%:*}
     _refresh_owner_rest=${_refresh_owner_record#*:}
     _refresh_owner_start=${_refresh_owner_rest%%:*}
-    _refresh_owner_identity=${_refresh_owner_rest#*:}
+    _refresh_owner_tail=${_refresh_owner_rest#*:}
+    case "$_refresh_owner_tail" in
+    *:*)
+        _refresh_owner_identity=${_refresh_owner_tail%%:*}
+        _refresh_owner_boot=${_refresh_owner_tail#*:}
+        case "$_refresh_owner_boot" in
+        '' | *:* | *[!A-Za-z0-9-]*) return 1 ;;
+        esac
+        ;;
+    *)
+        _refresh_owner_identity="$_refresh_owner_tail"
+        _refresh_owner_boot=''
+        ;;
+    esac
     case "$_refresh_owner_pid" in '' | *[!0-9]*) return 1 ;; esac
     case "$_refresh_owner_start" in '' | *[!0-9]*) return 1 ;; esac
     [ "$_refresh_owner_identity" = "subscription-refresh-v1" ]
@@ -925,6 +976,11 @@ magicnet_subscription_refresh_owner_pid_state() {
 magicnet_subscription_refresh_owner_matches() {
     _refresh_match_pid="$1"
     _refresh_match_start="$2"
+    _refresh_match_boot="${3:-}"
+    if magicnet_subscription_refresh_owner_from_previous_boot "$_refresh_match_boot"; then
+        unset _refresh_match_pid _refresh_match_start _refresh_match_boot
+        return 1
+    fi
     if ! kill -0 "$_refresh_match_pid" 2>/dev/null; then
         [ -d "$(magicnet_subscription_refresh_proc_root)/$_refresh_match_pid" ] && _refresh_match_rc=2 || _refresh_match_rc=1
     elif _refresh_match_actual_start=$(magicnet_subscription_refresh_proc_start "$_refresh_match_pid"); then
@@ -938,7 +994,7 @@ magicnet_subscription_refresh_owner_matches() {
     else
         _refresh_match_rc=$?
     fi
-    unset _refresh_match_pid _refresh_match_start _refresh_match_actual_start
+    unset _refresh_match_pid _refresh_match_start _refresh_match_boot _refresh_match_actual_start
     return "$_refresh_match_rc"
 }
 
@@ -1155,7 +1211,7 @@ magicnet_subscription_refresh_owner_state() {
     if ! magicnet_subscription_refresh_owner_parse "$_refresh_state_record"; then
         printf '%s\n' stale
         _refresh_state_rc=1
-    elif magicnet_subscription_refresh_owner_matches "$_refresh_owner_pid" "$_refresh_owner_start"; then
+    elif magicnet_subscription_refresh_owner_matches "$_refresh_owner_pid" "$_refresh_owner_start" "$_refresh_owner_boot"; then
         printf '%s\n' active
         _refresh_state_rc=0
     else
@@ -1163,7 +1219,7 @@ magicnet_subscription_refresh_owner_state() {
         [ "$_refresh_state_rc" -ne 2 ] && printf '%s\n' stale || printf '%s\n' indeterminate
     fi
     unset _refresh_state_owner _refresh_state_record
-    unset _refresh_owner_record _refresh_owner_pid _refresh_owner_rest _refresh_owner_start _refresh_owner_identity
+    unset _refresh_owner_record _refresh_owner_pid _refresh_owner_rest _refresh_owner_start _refresh_owner_tail _refresh_owner_identity _refresh_owner_boot
     return "$_refresh_state_rc"
 }
 
@@ -1216,7 +1272,7 @@ magicnet_subscription_refresh_status() {
     _refresh_status_owner=$(magicnet_subscription_refresh_owner_file)
     _refresh_status_record=$(sed -n '1p' "$_refresh_status_owner" 2>/dev/null)
     magicnet_subscription_refresh_owner_parse "$_refresh_status_record" || return 1
-    if magicnet_subscription_refresh_owner_matches "$_refresh_owner_pid" "$_refresh_owner_start"; then
+    if magicnet_subscription_refresh_owner_matches "$_refresh_owner_pid" "$_refresh_owner_start" "$_refresh_owner_boot"; then
         printf '%s\n' "$_refresh_owner_pid"
         _refresh_status_rc=0
     else
@@ -1238,22 +1294,25 @@ magicnet_subscription_refresh_stop() {
     fi
     _refresh_stop_record=$(sed -n '1p' "$_refresh_stop_owner" 2>/dev/null)
     magicnet_subscription_refresh_owner_parse "$_refresh_stop_record" || return 2
-    if magicnet_subscription_refresh_owner_matches "$_refresh_owner_pid" "$_refresh_owner_start"; then
+    if magicnet_subscription_refresh_owner_matches "$_refresh_owner_pid" "$_refresh_owner_start" "$_refresh_owner_boot"; then
         _refresh_stop_match_rc=0
     else
         _refresh_stop_match_rc=$?
     fi
     [ "$_refresh_stop_match_rc" -ne 2 ] || return 2
     if [ "$_refresh_stop_match_rc" -ne 0 ]; then
-        # A PID-reused or command-mismatched owner is still live and must not
-        # be mistaken for a stopped refresher. Only dead metadata may be
-        # reclaimed, and only after the exact loop scan proves no loop lives.
-        if magicnet_subscription_refresh_owner_pid_state "$_refresh_owner_pid"; then
-            return 1
-        else
-            _refresh_stop_pid_state_rc=$?
+        # A same-boot PID-reused or command-mismatched owner must not be
+        # mistaken for a stopped refresher. Records proven to belong to a
+        # previous kernel boot_id are guaranteed dead metadata and may be
+        # reclaimed once the exact loop scan proves no loop lives in this boot.
+        if ! magicnet_subscription_refresh_owner_from_previous_boot "$_refresh_owner_boot"; then
+            if magicnet_subscription_refresh_owner_pid_state "$_refresh_owner_pid"; then
+                return 1
+            else
+                _refresh_stop_pid_state_rc=$?
+            fi
+            [ "$_refresh_stop_pid_state_rc" -ne 2 ] || return 2
         fi
-        [ "$_refresh_stop_pid_state_rc" -ne 2 ] || return 2
         if magicnet_subscription_refresh_reap_state; then
             return 0
         else
@@ -1290,14 +1349,18 @@ magicnet_subscription_refresh_reap_state() {
         if ! magicnet_subscription_refresh_owner_parse "$_refresh_reap_record"; then
             unset _refresh_reap_owner _refresh_reap_record
             unset _refresh_owner_record _refresh_owner_pid _refresh_owner_rest
-            unset _refresh_owner_start _refresh_owner_identity
+            unset _refresh_owner_start _refresh_owner_tail _refresh_owner_identity _refresh_owner_boot
             return 1
         fi
-        magicnet_subscription_refresh_owner_pid_state "$_refresh_owner_pid"
-        _refresh_reap_owner_pid_rc=$?
+        if magicnet_subscription_refresh_owner_from_previous_boot "$_refresh_owner_boot"; then
+            _refresh_reap_owner_pid_rc=1
+        else
+            magicnet_subscription_refresh_owner_pid_state "$_refresh_owner_pid"
+            _refresh_reap_owner_pid_rc=$?
+        fi
         unset _refresh_reap_owner _refresh_reap_record
         unset _refresh_owner_record _refresh_owner_pid _refresh_owner_rest
-        unset _refresh_owner_start _refresh_owner_identity
+        unset _refresh_owner_start _refresh_owner_tail _refresh_owner_identity _refresh_owner_boot
         if [ "$_refresh_reap_owner_pid_rc" -eq 0 ]; then
             unset _refresh_reap_owner_pid_rc
             return 1
@@ -1407,13 +1470,21 @@ magicnet_subscription_refresh_start() {
         unset _refresh_pid_file _refresh_owner_file _refresh_log_file _refresh_pid _refresh_start
         return 1
     fi
+    chmod 600 "$_refresh_log_file" 2>/dev/null || true
     _refresh_owner_tmp="${_refresh_owner_file}.tmp.$$"
     _refresh_pid_tmp="${_refresh_pid_file}.tmp.$$"
-    _refresh_owner_record="${_refresh_pid}:${_refresh_start}:subscription-refresh-v1"
+    if _refresh_boot_id=$(magicnet_subscription_refresh_boot_id 2>/dev/null); then
+        _refresh_owner_record="${_refresh_pid}:${_refresh_start}:subscription-refresh-v1:${_refresh_boot_id}"
+    else
+        _refresh_owner_record="${_refresh_pid}:${_refresh_start}:subscription-refresh-v1"
+    fi
+    unset _refresh_boot_id
     _refresh_rc=0
     if [ "${MAGICNET_SUB_REFRESH_OWNER_WRITE_FAIL:-0}" = "1" ] ||
         ! printf '%s\n' "$_refresh_owner_record" >"$_refresh_owner_tmp" ||
+        ! chmod 600 "$_refresh_owner_tmp" ||
         ! printf '%s\n' "$_refresh_pid" >"$_refresh_pid_tmp" ||
+        ! chmod 600 "$_refresh_pid_tmp" ||
         ! mv -f "$_refresh_owner_tmp" "$_refresh_owner_file" ||
         ! mv -f "$_refresh_pid_tmp" "$_refresh_pid_file"; then
         _refresh_rc=1
