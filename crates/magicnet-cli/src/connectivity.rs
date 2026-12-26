@@ -872,10 +872,14 @@ fn tick_mode(app: &App, manual: bool) -> Result<(), String> {
         .filter(|_| matches!(state.tun.status, "present" | "not_required"))
         .filter(|_| selected::automatic_mode(app))
     {
-        if matches!(state.recovery_stage, 0 | 3)
-            && selected::attempt(app, &mut state, &clock, identity.as_ref())?
-        {
-            return Ok(());
+        if matches!(state.recovery_stage, 0 | 3) {
+            let was_warning = state.phase != "online";
+            if selected::attempt(app, &mut state, &clock, identity.as_ref())? {
+                if was_warning && state.phase == "online" {
+                    notify(app, false);
+                }
+                return Ok(());
+            }
         }
         recover(app, &mut state, &clock, action, identity.as_ref())?;
     }

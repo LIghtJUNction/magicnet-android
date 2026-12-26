@@ -1356,6 +1356,15 @@ fn connectivity_verified_failover_updates_only_compatible_selectors_and_saves_re
     assert!(!fixture.root.join("actions").exists());
     let encoded = status.to_string();
     assert!(!encoded.contains("node-a") && !encoded.contains("node-b"));
+    let notifications = fs::read_to_string(fixture.root.join("notifications")).unwrap_or_default();
+    assert!(
+        notifications.contains("Google.com connection failed."),
+        "expected initial failure notification: {notifications}"
+    );
+    assert!(
+        notifications.contains("Google.com connection restored."),
+        "expected restored notification after verified failover: {notifications}"
+    );
 }
 
 #[test]
