@@ -430,10 +430,19 @@ fn script_scan_batches_shell_names_into_one_pidof_call() {
         .env("PATH", &root)
         .output()
         .expect("run batched script scan");
-    assert_eq!(output.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let recorded = fs::read_to_string(&log).expect("read pidof call log");
     let lines: Vec<&str> = recorded.lines().collect();
-    assert_eq!(lines.len(), 1, "expected one pidof invocation, got: {lines:?}");
+    assert_eq!(
+        lines.len(),
+        1,
+        "expected one pidof invocation, got: {lines:?}"
+    );
     assert_eq!(lines[0], "sh ash dash bash ksh mksh");
     fs::remove_dir_all(root).expect("remove pidof batched fixture");
 }
