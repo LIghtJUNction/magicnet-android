@@ -781,6 +781,9 @@ fn tick_mode(app: &App, manual: bool) -> Result<(), String> {
         }
         state.tun.record_observation(&Clock::now()?, &observed);
         state.publish(app)?;
+        if !observation_only && observed.status == "present" {
+            reconcile_dns_capture_order(app);
+        }
         if !observation_only
             && state.tun.recovery_due(&clock, state.action_uptime)
             && selected::automatic_mode(app)
@@ -877,6 +880,23 @@ fn tick_mode(app: &App, manual: bool) -> Result<(), String> {
         recover(app, &mut state, &clock, action, identity.as_ref())?;
     }
     Ok(())
+}
+
+fn reconcile_dns_capture_order(app: &App) {
+    if cancelled() || disabled(app) {
+        return;
+    }
+    let Ok(Some(_guard)) = crate::service::try_config_apply_lock(app) else {
+        return;
+    };
+    if cancelled() || disabled(app) || live(app) != Ok(true) {
+        return;
+    }
+    let _ = crate::process::run_magicnet_function_quiet(
+        app,
+        "command -v magicnet_dns_capture_reconcile_order >/dev/null 2>&1 && magicnet_dns_capture_reconcile_order || true",
+        crate::process::SHORT_TIMEOUT,
+    );
 }
 
 fn cleanup_stopped_network(app: &App) -> Result<(), String> {

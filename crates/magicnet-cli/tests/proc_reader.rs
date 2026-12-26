@@ -410,3 +410,30 @@ fn killing_the_calling_shell_cascades_to_reader_descendants() {
     drop(fifo_writer);
     fs::remove_dir_all(root).expect("remove parent-death proc reader fixture");
 }
+
+#[test]
+fn script_scan_batches_shell_names_into_one_pidof_call() {
+    let root = fixture("pidof-batched");
+    let pidof = root.join("pidof");
+    let log = root.join("pidof.log");
+    fs::write(
+        &pidof,
+        format!(
+            "#!/bin/sh\nprintf '%s\n' \"$*\" >> '{}'\nexit 1\n",
+            log.display()
+        ),
+    )
+    .expect("write logging pidof fixture");
+    fs::set_permissions(&pidof, fs::Permissions::from_mode(0o755)).expect("chmod pidof fixture");
+    let output = Command::new(env!("CARGO_BIN_EXE_magicnet-cli"))
+        .args(["__proc-script-pids", "/proc", "/module/worker.sh"])
+        .env("PATH", &root)
+        .output()
+        .expect("run batched script scan");
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    let recorded = fs::read_to_string(&log).expect("read pidof call log");
+    let lines: Vec<&str> = recorded.lines().collect();
+    assert_eq!(lines.len(), 1, "expected one pidof invocation, got: {lines:?}");
+    assert_eq!(lines[0], "sh ash dash bash ksh mksh");
+    fs::remove_dir_all(root).expect("remove pidof batched fixture");
+}

@@ -45,8 +45,16 @@ fn named_process_candidates_with_timeout(
     name: &str,
     timeout: Duration,
 ) -> Result<Vec<String>, String> {
+    named_processes_candidates_with_timeout(&[name], timeout)
+}
+
+fn named_processes_candidates_with_timeout(
+    names: &[&str],
+    timeout: Duration,
+) -> Result<Vec<String>, String> {
+    let label = names.join(",");
     if timeout.is_zero() {
-        return Err(format!("pid lookup deadline exceeded for {name}"));
+        return Err(format!("pid lookup deadline exceeded for {label}"));
     }
     let pidof = if Path::new("/system/bin/getprop").is_file() {
         ["/system/bin/pidof", "/system/xbin/pidof"]
@@ -60,13 +68,13 @@ fn named_process_candidates_with_timeout(
         "pidof"
     };
     let mut command = Command::new(pidof);
-    command.arg(name);
+    command.args(names);
     let output = run_bounded_command(command, timeout, 16 * 1024)?;
     if output.timed_out {
-        return Err(format!("pid lookup timed out for {name}"));
+        return Err(format!("pid lookup timed out for {label}"));
     }
     if output.truncated {
-        return Err(format!("pid lookup output was truncated for {name}"));
+        return Err(format!("pid lookup output was truncated for {label}"));
     }
     match output
         .status
@@ -75,12 +83,12 @@ fn named_process_candidates_with_timeout(
     {
         Some(0) => {}
         Some(1) => return Ok(Vec::new()),
-        Some(code) => return Err(format!("pid lookup failed for {name} with status {code}")),
-        None => return Err(format!("pid lookup was terminated for {name}")),
+        Some(code) => return Err(format!("pid lookup failed for {label} with status {code}")),
+        None => return Err(format!("pid lookup was terminated for {label}")),
     }
     let text = String::from_utf8(output.stdout)
-        .map_err(|_| format!("pid lookup returned non-UTF-8 output for {name}"))?;
-    parse_named_process_output(name, &text)
+        .map_err(|_| format!("pid lookup returned non-UTF-8 output for {label}"))?;
+    parse_named_process_output(&label, &text)
 }
 
 fn parse_named_process_output(name: &str, text: &str) -> Result<Vec<String>, String> {
@@ -153,17 +161,17 @@ pub(crate) fn proc_script_pids_command(args: &[String]) -> Result<(), String> {
         // from every process on the device to the handful of shell wrappers.
         // The temporary-root fixtures below intentionally keep the directory
         // walk so the command remains testable without Android tooling.
-        let mut pids = Vec::new();
-        for shell in ["sh", "ash", "dash", "bash", "ksh", "mksh"] {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err("proc script scan deadline exceeded".to_string());
-            }
-            pids.extend(named_process_candidates_with_timeout(shell, remaining)?);
+        // Pass all shell names in a single pidof invocation so Android scans
+        // /proc once (~70ms) instead of six serial walks (~730ms, near the
+        // 750ms deadline under boot load).
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("proc script scan deadline exceeded".to_string());
         }
-        pids.sort_unstable();
-        pids.dedup();
-        pids
+        named_processes_candidates_with_timeout(
+            &["sh", "ash", "dash", "bash", "ksh", "mksh"],
+            remaining,
+        )?
     } else {
         let entries = fs::read_dir(proc_root)
             .map_err(|err| format!("read proc scan root {}: {err}", proc_root.display()))?;
