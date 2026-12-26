@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "tag": "rules-20261226-b467a428c74775cf",
-  "manifest_sha256": "7b53b436b1abc6fb46bdc5fb680d7a9b8f87188796dd5bc9dd2038f7193ec6e0",
+  "tag": "rules-20261226-0eb102ff6049427e",
+  "manifest_sha256": "cc93db903f5b9922cb49b0719c16a7018290eb9960dc32386244a84b81ff3150",
   "recipe_commit": "f2ee375838bf9f05221bdf20b2dc4dfcf2191fb5"
 }
