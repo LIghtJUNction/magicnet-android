@@ -132,6 +132,7 @@ case "$url" in
       masked:node-a:*|failover:node-a:*|verify-fails:node-a:*) reason=timeout ;;
       rotate:node-[a-d]:*) reason=timeout ;;
       google:*google.com*) reason=http_status; status=500 ;;
+      secondary:*cloudflare.com*) reason=timeout ;;
     esac
     if test -n "$reason"; then
       printf '{"strict_probe":true,"expected_status":204,"ok":false,"reason":"%s","http_status":%s}' "$reason" "$status"
@@ -1554,4 +1555,52 @@ fn connectivity_tun_cached_generation_projection_is_read_only() {
             assert!(!fixture.root.join("actions").exists());
         }
     }
+}
+
+#[test]
+fn secondary_only_endpoint_degradation_suppresses_google_failure_notifications() {
+    let fixture = Fixture::new();
+    fs::write(fixture.root.join("mode"), "secondary").unwrap();
+    fixture.run(&["connectivity", "tick"]);
+    let degraded = fixture.status();
+    assert_eq!(degraded["status"], "degraded");
+    assert_eq!(degraded["reason"], "endpoint_specific");
+    assert_eq!(degraded["primary_reason"], "ok");
+    assert_eq!(degraded["secondary_status"], "failed");
+    assert_eq!(degraded["warning"], true);
+    assert!(
+        !fixture.root.join("notifications").exists(),
+        "secondary-only degradation must not send Google.com failure alert"
+    );
+
+    fs::write(fixture.root.join("mode"), "ok").unwrap();
+    fixture.edit_state(&[("next_uptime", "0")]);
+    fixture.run(&["connectivity", "tick"]);
+    assert_eq!(fixture.status()["status"], "online");
+    assert!(
+        !fixture.root.join("notifications").exists(),
+        "recovering from secondary-only degradation must not send restored alert"
+    );
+
+    fs::write(fixture.root.join("mode"), "google").unwrap();
+    fixture.edit_state(&[("next_uptime", "0")]);
+    fixture.run(&["connectivity", "tick"]);
+    let primary_failed = fixture.status();
+    assert_eq!(primary_failed["status"], "degraded");
+    assert_eq!(primary_failed["reason"], "endpoint_specific");
+    assert_eq!(primary_failed["primary_reason"], "http_error");
+    let alerts = fs::read_to_string(fixture.root.join("notifications")).unwrap_or_default();
+    assert!(
+        alerts.contains("Google.com connection failed."),
+        "primary Google failure must still send alert: {alerts}"
+    );
+
+    fs::write(fixture.root.join("mode"), "secondary").unwrap();
+    fixture.edit_state(&[("next_uptime", "0")]);
+    fixture.run(&["connectivity", "tick"]);
+    let restored = fs::read_to_string(fixture.root.join("notifications")).unwrap_or_default();
+    assert!(
+        restored.contains("Google.com connection restored."),
+        "primary Google recovery must send restored alert even if secondary is degraded: {restored}"
+    );
 }

@@ -469,6 +469,13 @@ impl State {
         }
     }
 
+    fn warrants_notification(&self) -> bool {
+        self.checked_at > 0
+            && (matches!(self.phase, "offline" | "unknown")
+                || (self.phase == "degraded"
+                    && !(self.reason == "endpoint_specific" && self.primary_reason == "ok")))
+    }
+
     fn action(&self, clock: &Clock, has_remote_subscription: bool) -> Option<&'static str> {
         if self.failures < 2
             || self.phase != "offline"
@@ -798,8 +805,7 @@ fn tick_mode(app: &App, manual: bool) -> Result<(), String> {
     if !probe_due {
         return Ok(());
     }
-    let was_warning =
-        state.checked_at > 0 && matches!(state.phase, "offline" | "degraded" | "unknown");
+    let was_notifying = state.warrants_notification();
     // Reserve before I/O. An explicit request shortens only the observation
     // schedule: action, subscription and TUN budgets remain untouched.
     state.phase = "pending";
@@ -859,8 +865,9 @@ fn tick_mode(app: &App, manual: bool) -> Result<(), String> {
     state.record_mixed(mixed.as_ref());
     state.publish(app)?;
     log_event(app, &state);
-    if (state.phase != "online") != was_warning {
-        notify(app, state.phase != "online");
+    let now_notifying = state.warrants_notification();
+    if now_notifying != was_notifying {
+        notify(app, now_notifying);
     }
     if observation_only {
         return Ok(());
@@ -873,9 +880,9 @@ fn tick_mode(app: &App, manual: bool) -> Result<(), String> {
         .filter(|_| selected::automatic_mode(app))
     {
         if matches!(state.recovery_stage, 0 | 3) {
-            let was_warning = state.phase != "online";
+            let was_notifying = state.warrants_notification();
             if selected::attempt(app, &mut state, &clock, identity.as_ref())? {
-                if was_warning && state.phase == "online" {
+                if was_notifying && !state.warrants_notification() {
                     notify(app, false);
                 }
                 return Ok(());

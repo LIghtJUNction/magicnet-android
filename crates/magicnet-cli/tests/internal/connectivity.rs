@@ -477,3 +477,37 @@ fn fresh_legacy_online_cache_is_read_only_unknown_and_due_without_replenishing_b
         assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
     }
 }
+
+#[test]
+fn secondary_only_endpoint_degradation_does_not_warrant_google_failure_notification() {
+    let mut state = State::new(&clock(100));
+    assert!(!state.warrants_notification());
+
+    state.record(
+        &clock(100),
+        &online(),
+        Some(&Observation::failed("timeout")),
+        None,
+    );
+    assert_eq!(state.phase, "degraded");
+    assert_eq!(state.reason, "endpoint_specific");
+    assert_eq!(state.primary_reason, "ok");
+    assert!(!state.warrants_notification());
+
+    state.record(
+        &clock(200),
+        &Observation::failed("timeout"),
+        Some(&online()),
+        None,
+    );
+    assert_eq!(state.phase, "degraded");
+    assert_eq!(state.reason, "endpoint_specific");
+    assert_eq!(state.primary_reason, "timeout");
+    assert!(state.warrants_notification());
+
+    state.record(&clock(300), &online(), Some(&online()), None);
+    state.record_mixed(Some(&Observation::failed("timeout")));
+    assert_eq!(state.phase, "degraded");
+    assert_eq!(state.reason, "mixed_path_failed");
+    assert!(state.warrants_notification());
+}
