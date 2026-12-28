@@ -587,6 +587,14 @@ fn wifi_status_value_with_current(app: &App, current_mode: &str) -> Value {
         Some("whitelist") => "whitelist",
         _ => "blacklist",
     };
+    let policy_action = match config
+        .get("MAGICNET_WIFI_POLICY_ACTION")
+        .map(String::as_str)
+    {
+        Some("pause") | Some("stop") | Some("stop-core") => "pause",
+        _ => "direct",
+    };
+    let paused_core = crate::wifi::is_core_paused(app);
     let interval_seconds = config
         .get("MAGICNET_WIFI_POLICY_INTERVAL")
         .and_then(|value| value.parse::<u64>().ok())
@@ -607,6 +615,8 @@ fn wifi_status_value_with_current(app: &App, current_mode: &str) -> Value {
             "policy": {
                 "enabled": enabled,
                 "mode": policy_mode,
+                "action": policy_action,
+                "paused_core": paused_core,
                 "interval_seconds": interval_seconds,
                 "supervisor": supervisor_pid(app, "wifi-policy", "magicnet-wifi-policy"),
             },

@@ -326,7 +326,10 @@ export function parseMachineWifi(text: string): WifiPolicyState | null {
   const data = decodeMachineData(text, "wifi.inspect");
   if (!data || !isRecord(data.policy) || !isRecord(data.network) || !isRecord(data.configuration)) return null;
   const { policy, network, configuration } = data;
+  const action = policy.action === undefined ? "direct" : policy.action;
+  const pausedCore = policy.paused_core === undefined ? false : policy.paused_core;
   if (typeof policy.enabled !== "boolean" || !["blacklist", "whitelist"].includes(policy.mode as string) ||
+    !["direct", "pause"].includes(action as string) || typeof pausedCore !== "boolean" ||
     !safeCount(policy.interval_seconds) || policy.interval_seconds < 3 || policy.interval_seconds > 300 ||
     typeof policy.supervisor !== "string" || !/^(?:stopped|unknown|[1-9][0-9]*(?:,[1-9][0-9]*)*)$/.test(policy.supervisor) ||
     typeof network.connected !== "boolean" || typeof network.matched !== "boolean" ||
@@ -337,7 +340,9 @@ export function parseMachineWifi(text: string): WifiPolicyState | null {
     !["rule", "global", "direct", "unavailable"].includes(data.current_mode as string)) return null;
   return {
     ...wifiPolicyDefaults, observed: true, enabled: policy.enabled,
-    policyMode: policy.mode as WifiPolicyState["policyMode"], intervalSeconds: policy.interval_seconds,
+    policyMode: policy.mode as WifiPolicyState["policyMode"],
+    policyAction: action as WifiPolicyState["policyAction"],
+    pausedCore, intervalSeconds: policy.interval_seconds,
     supervisor: policy.supervisor, connected: network.connected, matched: network.matched,
     ssid: network.ssid as string, bssid: network.bssid as string,
     desiredMode: network.desired_mode as WifiPolicyState["desiredMode"],

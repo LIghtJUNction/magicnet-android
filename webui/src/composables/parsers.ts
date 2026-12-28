@@ -218,6 +218,8 @@ export const wifiPolicyDefaults: WifiPolicyState = {
   observed: false,
   enabled: false,
   policyMode: "blacklist",
+  policyAction: "direct",
+  pausedCore: false,
   intervalSeconds: 5,
   supervisor: "stopped",
   connected: false,

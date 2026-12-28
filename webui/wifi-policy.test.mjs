@@ -29,3 +29,19 @@ test("machine failures are not interpreted as a confirmed Wi-Fi disconnect", () 
   assert.equal(disconnected.observed, true);
   assert.equal(disconnected.connected, false);
 });
+
+test("Wi-Fi machine inspector parses bypass action and paused_core with backward-compatible defaults", () => {
+  const legacy = parseMachineWifi(wifiSnapshot());
+  assert.equal(legacy.policyAction, "direct");
+  assert.equal(legacy.pausedCore, false);
+
+  const paused = parseMachineWifi(wifiSnapshot({
+    policy: { ...wifiData().policy, action: "pause", paused_core: true },
+    current_mode: "unavailable",
+  }));
+  assert.equal(paused.policyAction, "pause");
+  assert.equal(paused.pausedCore, true);
+
+  assert.equal(parseMachineWifi(wifiSnapshot({ policy: { ...wifiData().policy, action: "invalid" } })), null);
+  assert.equal(parseMachineWifi(wifiSnapshot({ policy: { ...wifiData().policy, paused_core: "yes" } })), null);
+});

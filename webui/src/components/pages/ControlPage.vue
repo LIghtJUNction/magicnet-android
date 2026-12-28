@@ -231,6 +231,7 @@ const sharedInterfacesLabel = computed(() =>
 );
 
 const wifiPolicyModes = ["blacklist", "whitelist"] as const;
+const wifiPolicyActions = ["direct", "pause"] as const;
 
 async function toggleSingBox(event: MouseEvent): Promise<void> {
   if (state.runtime.singBoxState === "unknown") {
@@ -348,15 +349,24 @@ async function confirmDangerAction(): Promise<void> {
   await runAction(action.key, action.args, action.label, action.background);
 }
 
+async function retryWifiPolicy(): Promise<boolean> {
+  return (await withAction("wifi-refresh", () => refreshWifiPolicy(true))) ?? false;
+}
+
 async function runWifiAction(
   key: string,
   args: string,
   label: string,
+  refreshService = false,
 ): Promise<boolean> {
   return (await withAction(key, async () => {
     const output = await runCli(args, label);
     if (execFailed(output)) return false;
-    return refreshWifiPolicy(true);
+    const ok = await refreshWifiPolicy(true);
+    if (refreshService || state.wifiPolicy.policyAction === "pause") {
+      void refreshStatus(undefined, false);
+    }
+    return ok;
   })) ?? false;
 }
 
@@ -366,6 +376,7 @@ async function toggleWifiPolicy(): Promise<void> {
     "wifi-toggle",
     `wifi ${enable ? "enable" : "disable"}`,
     enable ? t("启用 Wi-Fi 自动模式") : t("停用 Wi-Fi 自动模式"),
+    true,
   );
 }
 
@@ -434,6 +445,16 @@ async function setWifiPolicyMode(mode: "blacklist" | "whitelist"): Promise<void>
     `wifi-mode-${mode}`,
     `wifi mode ${mode}`,
     t("切换 Wi-Fi {mode}", { mode: mode }),
+  );
+}
+
+async function setWifiPolicyAction(action: "direct" | "pause"): Promise<void> {
+  if (state.wifiPolicy.policyAction === action) return;
+  await runWifiAction(
+    `wifi-action-${action}`,
+    `wifi action ${action}`,
+    action === "pause" ? t("切换 Wi-Fi 动作为暂停核心") : t("切换 Wi-Fi 动作为直连模式"),
+    true,
   );
 }
 
@@ -516,11 +537,23 @@ function classifyLastCommand(command: string): string {
 
 function onNetworkSettingsToggle(event: Event): void {
   networkSettingsOpen = (event.currentTarget as HTMLDetailsElement).open;
-  if (networkSettingsOpen && state.hasKsu) void retryHotspotPolicy();
+  if (networkSettingsOpen && state.hasKsu) {
+    void retryHotspotPolicy();
+    void retryWifiPolicy();
+  }
+}
+
+function onWifiPolicyToggle(event: Event): void {
+  if ((event.currentTarget as HTMLDetailsElement).open && state.hasKsu) {
+    void retryWifiPolicy();
+  }
 }
 
 onActivated(() => {
-  if (networkSettingsOpen && state.hasKsu) void retryHotspotPolicy();
+  if (networkSettingsOpen && state.hasKsu) {
+    void retryHotspotPolicy();
+    void retryWifiPolicy();
+  }
 });
 </script>
 
@@ -743,16 +776,27 @@ onActivated(() => {
         </div>
       </Card>
 
-      <details class="mn-disclosure">
-        <summary><Wifi :size="18" />{{ t("Wi-Fi 自动切换") }}<span>{{ state.wifiPolicy.enabled ? t("已开启") : t("已关闭") }}</span></summary>
+      <details class="mn-disclosure" @toggle="onWifiPolicyToggle">
+        <summary>
+          <Wifi :size="18" />{{ t("Wi-Fi 自动切换") }}
+          <span>{{ !state.hasKsu ? t("未连接设备") : isRunning("wifi-refresh") ? t("读取中") : !state.wifiPolicy.observed ? t("状态未知") : state.wifiPolicy.enabled ? t("已开启") : t("已关闭") }}</span>
+        </summary>
       <Card class="grid gap-5">
         <CardHeading :title="t('Wi-Fi 策略')">
           <Badge :tone="state.wifiPolicy.observed && state.wifiPolicy.connected ? 'success' : 'neutral'">
             {{ !state.wifiPolicy.observed ? t("状态未知") : state.wifiPolicy.connected ? state.wifiPolicy.ssid || t("Wi-Fi 已连接") : t("未连接 Wi-Fi") }}
           </Badge>
-          <Badge :tone="state.wifiPolicy.enabled ? 'success' : 'warning'">
-            {{ state.wifiPolicy.enabled ? t("已启用") : t("已停用") }}
+          <Badge :tone="!state.wifiPolicy.observed ? 'neutral' : state.wifiPolicy.enabled ? 'success' : 'warning'">
+            {{ !state.wifiPolicy.observed ? t("状态未知") : state.wifiPolicy.enabled ? t("已启用") : t("已停用") }}
           </Badge>
+          <Button
+            v-if="state.hasKsu && !state.wifiPolicy.observed"
+            variant="outline"
+            :loading="isRunning('wifi-refresh')"
+            @click="retryWifiPolicy"
+          >
+            <RotateCcw :size="16" />{{ t("重新读取") }}
+          </Button>
           <Button
             :loading="isRunning('wifi-toggle')"
             :disabled="runtimeBusy || !state.hasKsu"
@@ -779,7 +823,33 @@ onActivated(() => {
           >
             <span class="font-semibold">{{ mode === "blacklist" ? t("黑名单") : t("白名单") }}</span>
             <span class="mt-1 block text-xs">
-              {{ mode === "blacklist" ? t("名单命中 → Direct") : t("名单命中 → Rule") }}
+              {{ mode === "blacklist"
+                ? (state.wifiPolicy.policyAction === "pause" ? t("名单命中 → 暂停核心") : t("名单命中 → Direct"))
+                : (state.wifiPolicy.policyAction === "pause" ? t("未命中 → 暂停核心") : t("名单命中 → Rule")) }}
+            </span>
+          </button>
+        </div>
+
+        <div class="grid gap-3 md:grid-cols-2">
+          <button
+            v-for="action in wifiPolicyActions"
+            :key="action"
+            type="button"
+            :aria-pressed="state.wifiPolicy.policyAction === action"
+            :disabled="!state.hasKsu || runtimeBusy || state.wifiPolicy.policyAction === action"
+            :class="[
+              'rounded-[var(--mn-radius-md)] border border-transparent px-4 py-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--mn-focus)] disabled:cursor-default',
+              state.wifiPolicy.policyAction === action
+                ? 'bg-[var(--mn-cactus)] text-[var(--mn-on-accent)]'
+                : 'bg-[color-mix(in_srgb,var(--mn-ink)_5%,transparent)] text-[var(--mn-ink-soft)] hover:bg-[color-mix(in_srgb,var(--mn-ink)_8%,transparent)]',
+            ]"
+            @click="setWifiPolicyAction(action)"
+          >
+            <span class="font-semibold">{{ action === "pause" ? t("暂停核心") : t("切换直连") }}</span>
+            <span class="mt-1 block text-xs">
+              {{ action === "pause"
+                ? t("停止 sing-box 与透明代理，适合软路由已代理环境")
+                : t("保持核心运行，仅切为 Direct 模式") }}
             </span>
           </button>
         </div>
@@ -787,7 +857,7 @@ onActivated(() => {
         <div class="grid gap-3 md:grid-cols-3">
           <StatTile :label="t('当前 BSSID')" :value="state.wifiPolicy.bssid || '—'" />
           <StatTile :label="t('匹配结果')" :value="!state.wifiPolicy.observed ? t('状态未知') : state.wifiPolicy.matched ? t('已命中名单') : t('未命中')" />
-          <StatTile :label="t('代理模式')" :value="`${state.wifiPolicy.currentMode} → ${state.wifiPolicy.desiredMode}`" />
+          <StatTile :label="t('代理模式')" :value="state.wifiPolicy.pausedCore ? t('核心已暂停') : `${state.wifiPolicy.currentMode} → ${state.wifiPolicy.desiredMode}`" />
         </div>
 
         <div class="grid gap-5 lg:grid-cols-2">

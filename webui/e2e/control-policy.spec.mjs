@@ -68,15 +68,24 @@ async function mountPolicy(page, component, options = {}) {
               errno = 0;
             }
           } else if (command.includes("--json wifi inspect")) {
+            fixture.wifiReads = (fixture.wifiReads || 0) + 1;
             if (!fixture.readFailure) {
               output = JSON.stringify({ schema: 1, ok: true, command: "wifi.inspect", data: {
-                policy: { enabled: false, mode: "blacklist", interval_seconds: 10, supervisor: "stopped" },
-                network: { connected: false, matched: false, desired_mode: "rule", ssid: "", bssid: "" },
-                configuration: { ssids: [], bssids: [] }, current_mode: "unavailable",
+                policy: {
+                  enabled: Boolean(fixture.wifiEnabled),
+                  mode: "blacklist",
+                  action: fixture.wifiAction || "direct",
+                  paused_core: Boolean(fixture.wifiPausedCore),
+                  interval_seconds: 10,
+                  supervisor: fixture.wifiEnabled ? "456" : "stopped",
+                },
+                network: { connected: Boolean(fixture.wifiEnabled), matched: Boolean(fixture.wifiPausedCore), desired_mode: fixture.wifiPausedCore ? "direct" : "rule", ssid: fixture.wifiEnabled ? "HomeRouter" : "", bssid: "" },
+                configuration: { ssids: fixture.wifiEnabled ? ["HomeRouter"] : [], bssids: [] },
+                current_mode: fixture.wifiPausedCore ? "unavailable" : "rule",
               } });
               errno = 0;
             }
-          } else if (/network set |wifi add-(?:ssid|bssid) /.test(command)) {
+          } else if (/network set |wifi (?:add-(?:ssid|bssid)|action) /.test(command)) {
             fixture.writes.push(command);
             errno = fixture.writeFailure ? 1 : 0;
             output = fixture.writeFailure ? "fixture.write_failed" : "fixture.saved";
@@ -84,6 +93,11 @@ async function mountPolicy(page, component, options = {}) {
             if (update && !errno) fixture.configured = {
               ipv6_mode: update[1], mtu: Number(update[2]), udp_timeout: update[3],
             };
+            const wifiAction = command.match(/wifi action (direct|pause)/);
+            if (wifiAction && !errno) {
+              fixture.wifiAction = wifiAction[1];
+              fixture.wifiPausedCore = wifiAction[1] === "pause";
+            }
           }
           callback.stdout.emit("data", output);
           callback.emit("exit", errno);
@@ -323,4 +337,15 @@ test("network reads and failed writes preserve pending edits until a confirmed s
   await expect.poll(() => page.evaluate(() => window.__policyFixture.writes.length)).toBe(2);
   await expect(save).toBeEnabled();
   await expect(page.getByText("有未保存的更改", { exact: true })).toHaveCount(0);
+});
+
+test("Wi-Fi auto-switch loads persisted enabled state on re-entry and switches pause action", async ({ page }) => {
+  await mountPolicy(page, "ControlPage", { wifiEnabled: true, wifiAction: "direct", wifiPausedCore: false });
+  const wifiSummary = page.locator("details.mn-disclosure > summary").filter({ hasText: "Wi-Fi 自动切换" });
+  await expect(wifiSummary).toContainText("已开启");
+  await wifiSummary.click();
+  await expect(page.getByText("已启用", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /暂停核心/ }).click();
+  await expect.poll(() => page.evaluate(() => window.__policyFixture.writes.some((cmd) => cmd.includes("wifi action pause")))).toBe(true);
+  await expect(page.getByText("核心已暂停", { exact: true })).toBeVisible();
 });

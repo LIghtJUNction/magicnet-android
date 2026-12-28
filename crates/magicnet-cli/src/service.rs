@@ -232,10 +232,15 @@ fn start_service(app: &App) -> Result<(), String> {
 pub(crate) fn start_service_locked(app: &App, _guard: &ConfigApplyGuard) -> Result<(), String> {
     // A live core still needs the existing idempotent supervisor entrypoint,
     // but not two more shell ownership scans and their status-description I/O.
-    if live_service_fast_path(app, disruptive_recovery_requested()) {
-        return run_detached_supervisor_function(app, START_LIVE_KERNEL_COMMAND);
+    let result = if live_service_fast_path(app, disruptive_recovery_requested()) {
+        run_detached_supervisor_function(app, START_LIVE_KERNEL_COMMAND)
+    } else {
+        run_magicnet_function(app, START_KERNEL_COMMAND)
+    };
+    if result.is_ok() {
+        crate::wifi::clear_core_paused(app);
     }
-    run_magicnet_function(app, START_KERNEL_COMMAND)
+    result
 }
 
 // nohup/setsid do not leave an Android app's cgroup. Preserve the existing
@@ -290,7 +295,17 @@ fn stop_service(app: &App) -> Result<(), String> {
     // fswatch apply. Stop producers, request cooperative rollback, then wait
     // for the lifecycle lock before touching the serving core.
     let _config_apply_guard = quiesce_and_lock_config_apply(app)?;
+    crate::wifi::clear_core_paused(app);
     stop_all_direct(app, false)
+}
+
+pub(crate) fn stop_core_for_wifi_policy(app: &App) -> Result<(), String> {
+    let _config_apply_guard = quiesce_and_lock_config_apply(app)?;
+    stop_all_direct_with_options(app, false, true)
+}
+
+pub(crate) fn start_core_for_wifi_policy(app: &App) -> Result<(), String> {
+    start_service(app)
 }
 
 // Stop periodic producers before waiting for their lifecycle lock. In-flight
@@ -704,6 +719,14 @@ fn restart_command(target: &str) -> &'static str {
 }
 
 pub(crate) fn stop_all_direct(app: &App, preserve_config_apply: bool) -> Result<(), String> {
+    stop_all_direct_with_options(app, preserve_config_apply, false)
+}
+
+fn stop_all_direct_with_options(
+    app: &App,
+    preserve_config_apply: bool,
+    preserve_wifi_policy: bool,
+) -> Result<(), String> {
     // Discovery is a fail-closed gate. A temporary pidof/proc-reader failure
     // must leave the old core, supervisors, TUN, and DNS policy untouched.
     let owned_singbox = owned_singbox_pids(app)?;
@@ -740,21 +763,23 @@ pub(crate) fn stop_all_direct(app: &App, preserve_config_apply: bool) -> Result<
             &["-f", &format!("{}/cli.*config apply", app.moddir.display())],
         );
     }
-    ignore_command(
-        "pkill",
-        &["-f", &format!("{}/cli wifi watch", app.moddir.display())],
-    );
-    ignore_command(
-        "pkill",
-        &[
-            "-f",
-            &format!("{}/bin/magicnet-cli wifi watch", app.moddir.display()),
-        ],
-    );
-    let _ = fs::remove_file(
-        app.moddir
-            .join(".state/wifi-policy/magicnet-wifi-policy.pid"),
-    );
+    if !preserve_wifi_policy {
+        ignore_command(
+            "pkill",
+            &["-f", &format!("{}/cli wifi watch", app.moddir.display())],
+        );
+        ignore_command(
+            "pkill",
+            &[
+                "-f",
+                &format!("{}/bin/magicnet-cli wifi watch", app.moddir.display()),
+            ],
+        );
+        let _ = fs::remove_file(
+            app.moddir
+                .join(".state/wifi-policy/magicnet-wifi-policy.pid"),
+        );
+    }
     // Remove MagicNet-owned DNS and route policy before the core disappears.
     // If cleanup is indeterminate, keep the live core serving intercepted
     // traffic instead of stranding the device behind stale interception.

@@ -19,6 +19,7 @@ const WIFI_POLICY_CONF: &str = ".config/magicnet/wifi-policy.conf";
 const WIFI_SSID_LIST: &str = ".config/magicnet/wifi-ssid.list";
 const WIFI_BSSID_LIST: &str = ".config/magicnet/wifi-bssid.list";
 const WIFI_LAST_STATE: &str = ".state/wifi-policy/last-state.conf";
+const WIFI_PAUSED_CORE: &str = ".state/wifi-policy/paused-core";
 const MAX_POLICY_LIST_BYTES: u64 = 64 * 1024;
 
 fn read_policy_list(app: &App, relative: &str) -> Result<Vec<String>, String> {
@@ -48,10 +49,34 @@ impl PolicyMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MatchAction {
+    Direct,
+    Pause,
+}
+
+impl MatchAction {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "direct" => Ok(Self::Direct),
+            "pause" | "stop" | "stop-core" => Ok(Self::Pause),
+            _ => Err("Wi-Fi policy action must be direct or pause".to_string()),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Pause => "pause",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PolicyConfig {
     enabled: bool,
     mode: PolicyMode,
+    action: MatchAction,
     interval_seconds: u64,
 }
 
@@ -60,6 +85,7 @@ impl Default for PolicyConfig {
         Self {
             enabled: false,
             mode: PolicyMode::Blacklist,
+            action: MatchAction::Direct,
             interval_seconds: DEFAULT_INTERVAL_SECONDS,
         }
     }
@@ -84,6 +110,7 @@ pub(crate) fn wifi_cmd(app: &App, args: &[String]) -> Result<(), String> {
         "status" | "list" => print_status(app),
         "enable" | "disable" => set_enabled(app, command == "enable"),
         "mode" => set_policy_mode(app, args.get(1).map(String::as_str).unwrap_or_default()),
+        "action" => set_policy_action(app, args.get(1).map(String::as_str).unwrap_or_default()),
         "interval" => set_interval(app, args.get(1).map(String::as_str).unwrap_or_default()),
         "add-ssid" | "remove-ssid" | "add-bssid" | "remove-bssid" => {
             let action = if command.starts_with("add-") {
@@ -112,8 +139,20 @@ pub(crate) fn wifi_cmd(app: &App, args: &[String]) -> Result<(), String> {
 }
 
 fn wifi_usage() -> String {
-    "Usage: cli wifi {status|enable|disable|mode <blacklist|whitelist>|interval <3-300>|add-ssid <ssid>|remove-ssid <ssid>|add-bssid <mac>|remove-bssid <mac>|check}"
+    "Usage: cli wifi {status|enable|disable|mode <blacklist|whitelist>|action <direct|pause>|interval <3-300>|add-ssid <ssid>|remove-ssid <ssid>|add-bssid <mac>|remove-bssid <mac>|check}"
         .to_string()
+}
+
+pub(crate) fn is_core_paused(app: &App) -> bool {
+    app.moddir.join(WIFI_PAUSED_CORE).is_file()
+}
+
+pub(crate) fn clear_core_paused(app: &App) {
+    let _ = fs::remove_file(app.moddir.join(WIFI_PAUSED_CORE));
+}
+
+fn set_core_paused(app: &App) -> Result<(), String> {
+    write_text_file(app, Path::new(WIFI_PAUSED_CORE), "1\n")
 }
 
 fn policy_config_path(app: &App) -> std::path::PathBuf {
@@ -126,6 +165,10 @@ fn read_policy_config(app: &App) -> PolicyConfig {
         .get("MAGICNET_WIFI_POLICY_MODE")
         .and_then(|value| PolicyMode::parse(value).ok())
         .unwrap_or(PolicyMode::Blacklist);
+    let action = values
+        .get("MAGICNET_WIFI_POLICY_ACTION")
+        .and_then(|value| MatchAction::parse(value).ok())
+        .unwrap_or(MatchAction::Direct);
     let interval_seconds = values
         .get("MAGICNET_WIFI_POLICY_INTERVAL")
         .and_then(|value| value.parse::<u64>().ok())
@@ -136,6 +179,7 @@ fn read_policy_config(app: &App) -> PolicyConfig {
             .get("MAGICNET_WIFI_POLICY_ENABLED")
             .is_some_and(|value| value == "1"),
         mode,
+        action,
         interval_seconds,
     }
 }
@@ -152,6 +196,10 @@ fn write_policy_config(app: &App, config: &PolicyConfig) -> Result<(), String> {
             (
                 "MAGICNET_WIFI_POLICY_MODE",
                 config.mode.as_str().to_string(),
+            ),
+            (
+                "MAGICNET_WIFI_POLICY_ACTION",
+                config.action.as_str().to_string(),
             ),
             (
                 "MAGICNET_WIFI_POLICY_INTERVAL",
@@ -173,8 +221,16 @@ fn set_enabled(app: &App, enabled: bool) -> Result<(), String> {
         println!("[info] Wi-Fi mode policy enabled");
     } else {
         run_magicnet_function(app, "magicnet_wifi_policy_stop")?;
-        set_clash_mode(app, "rule")?;
-        println!("[info] Wi-Fi mode policy disabled; mode restored to rule");
+        if is_core_paused(app) {
+            clear_core_paused(app);
+            crate::service::start_core_for_wifi_policy(app)?;
+            let _ = crate::state::reconcile_wifi(app);
+            println!("[info] Wi-Fi mode policy disabled; paused core restored");
+        } else {
+            set_clash_mode(app, "rule")?;
+            let _ = crate::state::reconcile_wifi(app);
+            println!("[info] Wi-Fi mode policy disabled; mode restored to rule");
+        }
     }
     Ok(())
 }
@@ -184,7 +240,26 @@ fn set_policy_mode(app: &App, mode: &str) -> Result<(), String> {
     config.mode = PolicyMode::parse(mode)?;
     write_policy_config(app, &config)?;
     apply_if_enabled(app, &config)?;
+    let _ = crate::state::reconcile_wifi(app);
     println!("[info] Wi-Fi policy mode set to {}", config.mode.as_str());
+    Ok(())
+}
+
+fn set_policy_action(app: &App, action: &str) -> Result<(), String> {
+    let mut config = read_policy_config(app);
+    config.action = MatchAction::parse(action)?;
+    write_policy_config(app, &config)?;
+    if config.enabled {
+        apply_if_enabled(app, &config)?;
+    } else if config.action == MatchAction::Direct && is_core_paused(app) {
+        clear_core_paused(app);
+        let _ = crate::service::start_core_for_wifi_policy(app);
+    }
+    let _ = crate::state::reconcile_wifi(app);
+    println!(
+        "[info] Wi-Fi policy action set to {}",
+        config.action.as_str()
+    );
     Ok(())
 }
 
@@ -309,26 +384,69 @@ fn apply_network(
         .filter_map(|value| normalize_bssid(&value))
         .collect::<Vec<_>>();
     let decision = decide(config, network, &ssids, &bssids);
-    let current = current_clash_mode(app)?;
-    let changed = current != decision.desired_mode;
-    if changed {
-        set_clash_mode(app, decision.desired_mode)?;
-    }
-    let current_mode = if changed {
-        decision.desired_mode
-    } else {
-        current.as_str()
+    let bypass = decision.desired_mode == "direct";
+    let (changed, current_mode) = match config.action {
+        MatchAction::Direct => {
+            let mut resumed = false;
+            if is_core_paused(app) {
+                crate::service::start_core_for_wifi_policy(app)?;
+                clear_core_paused(app);
+                resumed = true;
+            }
+            let current = current_clash_mode(app)?;
+            let switched = current != decision.desired_mode;
+            if switched {
+                set_clash_mode(app, decision.desired_mode)?;
+            }
+            let mode = if switched {
+                decision.desired_mode.to_string()
+            } else {
+                current
+            };
+            (resumed || switched, mode)
+        }
+        MatchAction::Pause if bypass => {
+            let running = !crate::process::owned_singbox_pids(app)?.is_empty();
+            if running {
+                crate::service::stop_core_for_wifi_policy(app)?;
+                set_core_paused(app)?;
+                (true, "unavailable".to_string())
+            } else {
+                if !is_core_paused(app) {
+                    set_core_paused(app)?;
+                }
+                (false, "unavailable".to_string())
+            }
+        }
+        MatchAction::Pause => {
+            let mut changed = false;
+            if is_core_paused(app) {
+                crate::service::start_core_for_wifi_policy(app)?;
+                clear_core_paused(app);
+                changed = true;
+            }
+            let current = current_clash_mode(app).unwrap_or_else(|_| "unavailable".to_string());
+            let mode = if current == "direct" {
+                set_clash_mode(app, "rule")?;
+                changed = true;
+                "rule".to_string()
+            } else {
+                current
+            };
+            (changed, mode)
+        }
     };
-    write_last_state(app, network, &decision, current_mode)?;
+    write_last_state(app, network, &decision, &current_mode)?;
     crate::state::reconcile_wifi(app)
         .map_err(|err| format!("publish Wi-Fi canonical state: {err}"))?;
     if verbose || changed {
         println!(
-            "[info] Wi-Fi policy: connected={} ssid={} bssid={} matched={} mode={}{}",
+            "[info] Wi-Fi policy: connected={} ssid={} bssid={} matched={} action={} mode={}{}",
             network.connected as u8,
             network.ssid.as_deref().unwrap_or("-"),
             network.bssid.as_deref().unwrap_or("-"),
             decision.matched as u8,
+            config.action.as_str(),
             decision.desired_mode,
             if changed { " (applied)" } else { "" }
         );
@@ -684,6 +802,7 @@ pub(crate) fn inspect_machine(app: &App) -> Result<serde_json::Value, String> {
         &bssids,
         &current,
         &supervisor_pid(app, "wifi-policy", "magicnet-wifi-policy"),
+        is_core_paused(app),
     ))
 }
 
@@ -694,10 +813,12 @@ fn inspect_value(
     bssids: &[String],
     current: &str,
     supervisor: &str,
+    paused_core: bool,
 ) -> serde_json::Value {
     let decision = decide(config, network, ssids, bssids);
     serde_json::json!({
         "policy": {"enabled": config.enabled, "mode": config.mode.as_str(),
+                   "action": config.action.as_str(), "paused_core": paused_core,
                    "interval_seconds": config.interval_seconds, "supervisor": supervisor},
         "network": {"connected": network.connected, "matched": decision.matched,
                     "desired_mode": decision.desired_mode,
@@ -721,6 +842,8 @@ fn print_status(app: &App) -> Result<(), String> {
     let supervisor = supervisor_pid(app, "wifi-policy", "magicnet-wifi-policy");
     println!("enabled={}", config.enabled as u8);
     println!("policy_mode={}", config.mode.as_str());
+    println!("policy_action={}", config.action.as_str());
+    println!("paused_core={}", is_core_paused(app) as u8);
     println!("interval_seconds={}", config.interval_seconds);
     println!("supervisor={supervisor}");
     println!("connected={}", network.connected as u8);
@@ -765,6 +888,7 @@ mod tests {
         PolicyConfig {
             enabled: true,
             mode,
+            action: MatchAction::Direct,
             interval_seconds: 5,
         }
     }
@@ -843,7 +967,7 @@ mod tests {
             bssid: None,
         };
         let ssids = vec!["Guest=WiFi".into(), "Office".into()];
-        let value = inspect_value(&config, &network, &ssids, &[], "rule", "stopped");
+        let value = inspect_value(&config, &network, &ssids, &[], "rule", "stopped", false);
         assert_eq!(value["network"]["ssid"], "Guest=WiFi");
         assert_eq!(value["network"]["matched"], true);
         assert_eq!(value["network"]["desired_mode"], "direct");
@@ -856,9 +980,58 @@ mod tests {
             &[],
             "unavailable",
             "stopped",
+            false,
         );
         assert_eq!(disconnected["network"]["connected"], false);
         assert_eq!(disconnected["network"]["ssid"], "");
+    }
+
+    #[test]
+    fn match_action_round_trips_and_defaults_to_direct() {
+        let app = crate::test_support::temp_app();
+        fs::create_dir_all(app.moddir.join(".config/magicnet")).unwrap();
+        assert_eq!(read_policy_config(&app).action, MatchAction::Direct);
+        let mut cfg = config(PolicyMode::Blacklist);
+        cfg.action = MatchAction::parse("pause").unwrap();
+        write_policy_config(&app, &cfg).unwrap();
+        let reloaded = read_policy_config(&app);
+        assert_eq!(reloaded.action, MatchAction::Pause);
+        assert_eq!(MatchAction::parse("stop-core").unwrap(), MatchAction::Pause);
+        assert!(MatchAction::parse("invalid").is_err());
+    }
+
+    #[test]
+    fn pause_action_records_paused_state_without_probing_clash_api_when_core_stopped() {
+        let app = crate::test_support::temp_app();
+        forbid_api_probes(&app);
+        fs::create_dir_all(app.moddir.join(".config/magicnet")).unwrap();
+        fs::write(app.moddir.join(WIFI_SSID_LIST), "HomeRouter\n").unwrap();
+        let mut cfg = config(PolicyMode::Blacklist);
+        cfg.action = MatchAction::Pause;
+        write_policy_config(&app, &cfg).unwrap();
+        let network = WifiNetwork {
+            connected: true,
+            ssid: Some("HomeRouter".into()),
+            bssid: None,
+        };
+        let changed = apply_network(&app, &cfg, &network, false).unwrap();
+        assert!(!changed);
+        assert!(is_core_paused(&app));
+        assert!(!app.moddir.join("bin/api-probe").exists());
+        let state = fs::read_to_string(app.moddir.join(".state/machines/wifi.state")).unwrap();
+        assert!(state.contains("action=pause\n"));
+        assert!(state.contains("paused_core=1\n"));
+        let inspected = inspect_value(
+            &cfg,
+            &network,
+            &["HomeRouter".into()],
+            &[],
+            "unavailable",
+            "stopped",
+            is_core_paused(&app),
+        );
+        assert_eq!(inspected["policy"]["action"], "pause");
+        assert_eq!(inspected["policy"]["paused_core"], true);
     }
 
     #[test]

@@ -207,7 +207,7 @@ export const CLI_COMMAND_TREE: readonly CommandDoc[] = [
   },
   {
     name: "wifi",
-    syntax: "{status|enable|disable|mode|check}",
+    syntax: "{status|enable|disable|mode|action|check}",
     description: "Wi-Fi 局域网白名单 / 黑名单免代理策略",
     children: [
       { name: "status", description: "查看 Wi-Fi 规则状态与当前连接" },
@@ -220,6 +220,15 @@ export const CLI_COMMAND_TREE: readonly CommandDoc[] = [
         children: [
           { name: "blacklist", description: "黑名单模式：在列表中的 Wi-Fi 绕过代理" },
           { name: "whitelist", description: "白名单模式：仅在列表中的 Wi-Fi 启用代理" },
+        ],
+      },
+      {
+        name: "action",
+        syntax: "<direct|pause>",
+        description: "设置绕过 Wi-Fi 时的执行动作",
+        children: [
+          { name: "direct", description: "保持核心运行并切换为 Direct 模式" },
+          { name: "pause", description: "暂停 sing-box 与透明代理，离开后自动恢复" },
         ],
       },
       { name: "check", description: "立即执行一次 Wi-Fi 策略判定" },

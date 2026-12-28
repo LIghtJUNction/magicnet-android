@@ -736,6 +736,17 @@ fn wifi_record_with_supervisor(app: &App, wifi_supervisor: &str) -> StateRecord 
                 _ => "blacklist",
             },
         )
+        .field(
+            "action",
+            match config
+                .get("MAGICNET_WIFI_POLICY_ACTION")
+                .map(String::as_str)
+            {
+                Some("pause") | Some("stop") | Some("stop-core") => "pause",
+                _ => "direct",
+            },
+        )
+        .bool("paused_core", crate::wifi::is_core_paused(app))
         .field("supervisor", supervisor)
         .field("connected", map_value(&last, "connected", "0"))
         .field("matched", map_value(&last, "matched", "0"))

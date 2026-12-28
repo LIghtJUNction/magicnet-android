@@ -21,6 +21,8 @@ export type WifiPolicyState = {
   observed: boolean,
   enabled: boolean;
   policyMode: "blacklist" | "whitelist";
+  policyAction: "direct" | "pause";
+  pausedCore: boolean;
   intervalSeconds: number;
   supervisor: string;
   connected: boolean;
