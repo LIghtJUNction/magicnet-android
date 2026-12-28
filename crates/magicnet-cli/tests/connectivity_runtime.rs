@@ -1127,6 +1127,8 @@ fn connectivity_working_selected_proxy_requires_a_working_mixed_ingress_for_onli
     assert_eq!(status["secondary_status"], "online");
     assert_eq!(status["mixed_status"], "failed");
     assert_eq!(status["mixed_reason"], "timeout");
+    assert_eq!(status["backoff_seconds"], 60);
+    assert!(status["retry_in_seconds"].as_u64().unwrap_or(999) <= 60);
     assert!(!fixture.root.join("actions").exists());
 }
 

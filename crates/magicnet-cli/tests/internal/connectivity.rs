@@ -382,12 +382,14 @@ fn mixed_success_cannot_mask_selected_failure_and_selected_success_needs_working
     assert_eq!(state.phase, "degraded");
     assert_eq!(state.reason, "mixed_path_failed");
     assert_eq!(state.primary_reason, "ok");
+    assert_eq!(state.next_uptime, now.uptime + backoff(1));
     assert_eq!(state.action(&now, true), None);
 
     state.record(&now, &online(), Some(&online()), None);
     state.record_mixed(Some(&Observation::failed("probe_unavailable")));
     assert_eq!(state.phase, "unknown");
     assert_eq!(state.mixed, "unknown");
+    assert_eq!(state.next_uptime, now.uptime + INTERVAL);
 }
 
 #[test]

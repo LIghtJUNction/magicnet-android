@@ -514,6 +514,11 @@ impl State {
                 "unknown"
             };
             self.reason = "mixed_path_failed";
+            if self.phase == "degraded" {
+                self.next_uptime = self
+                    .next_uptime
+                    .min(self.checked_uptime.saturating_add(backoff(1)));
+            }
         }
     }
 
@@ -634,7 +639,7 @@ fn status_with_clock(app: &App, core: &str, clock: Result<Clock, String>) -> Val
         "checked_at":(state.checked_at > 0).then_some(state.checked_at),
         "next_check_at":retry.map(|n| clock.epoch.saturating_add(n)),
         "retry_in_seconds":retry, "consecutive_failures":state.failures, "probe_count":state.probes,
-        "backoff_seconds":if state.failures > 0 { backoff(state.failures) } else { INTERVAL },
+        "backoff_seconds":if state.failures > 0 { backoff(state.failures) } else if state.phase == "degraded" && state.reason == "mixed_path_failed" { backoff(1) } else { INTERVAL },
         "latency_ms":state.millis, "http_status":state.http,
         "secondary_status":state.secondary, "direct_status":state.direct,
         "mixed_path":"mixed_proxy", "mixed_status":state.mixed, "mixed_reason":state.mixed_reason,
