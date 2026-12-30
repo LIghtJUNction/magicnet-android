@@ -36,7 +36,7 @@ The `manual_connectivity_check` capability advertises the human command `cli con
 
 On managed configurations, operators can set `.config/magicnet/proxy-bootstrap-dns.json` before `cli config apply` when a subscription provider specifies a dedicated TCP resolver for its node hostnames. The file accepts one object with `domain_suffix`, `server`, and integer `port` fields, for example `{"domain_suffix":"nodes.example.org","server":"resolver.example.org","port":5353}`. Use the resolver you trust for that provider. Subdomains and the exact suffix use the dedicated resolver during outbound bootstrap. Explicit outbound resolvers take priority. Application DNS and the ordinary bootstrap resolver keep their existing policies. Removing the file and applying again withdraws the managed resolver. Subscription updates and service startup use the same materialization. The privacy-safe DNS status continues to describe the configured application DNS profile.
 
-The read-only `wireguard.status` command reports whether a profile is configured,
+The read-only `wireguard.status` command reports whether a profile is configured (including optional kernel `system` mode and `return_route` readiness token),
 whether activation was requested (`enabled`), the committed configuration
 source (`source`, or `null`), whether the exact profile is materialized in the
 current config (`materialized`, or `null`), and `effective`: availability of

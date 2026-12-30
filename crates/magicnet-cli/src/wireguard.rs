@@ -13,6 +13,7 @@ const RECOVERY: &str = ".state/sing-box/last-good-config.json";
 const CONFIG_LIMIT: u64 = 8 * 1024 * 1024;
 const LIMIT: u64 = 64 * 1024;
 const TAG: &str = "wireguard-import";
+const RETURN_RULES: &str = ".state/wireguard-return-rules";
 
 pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str).unwrap_or("status") {
@@ -25,7 +26,22 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
-        "import-file" if args.len() == 2 => {
+        "import-file" if args.len() == 2 || args.len() == 3 => {
+            let (path, system) = match args {
+                [_, path] if path != "--system" => (path.as_str(), false),
+                [_, flag, path] if flag == "--system" && path != "--system" => {
+                    (path.as_str(), true)
+                }
+                [_, path, flag] if flag == "--system" && path != "--system" => {
+                    (path.as_str(), true)
+                }
+                _ => {
+                    return Err(
+                        "Usage: cli wireguard {status|import-file <path> [--system]|enable|disable}"
+                            .into(),
+                    );
+                }
+            };
             let _guard = service::config_apply_lock(app)?;
             if read_profile(app)?.is_some_and(|p| p["enabled"] == true) {
                 return Err("Disable the existing WireGuard profile before replacing it.".into());
@@ -37,7 +53,7 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
             let file = OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(&args[1])
+                .open(path)
                 .map_err(|_| "Cannot read WireGuard configuration.")?;
             if !file
                 .metadata()
@@ -49,7 +65,7 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
             file.take(LIMIT + 1)
                 .read_to_string(&mut text)
                 .map_err(|_| "Invalid WireGuard text.")?;
-            let profile = parse(&text)?;
+            let profile = parse_with_options(&text, system)?;
             // First import (or replacement after disable) requires an unused
             // reserved tag. It may not seize a pre-existing user's endpoint.
             if let Some(config) = read_config(app)? {
@@ -103,7 +119,9 @@ pub(crate) fn command(app: &App, args: &[String]) -> Result<(), String> {
             println!("WireGuard profile updated.");
             Ok(())
         }
-        _ => Err("Usage: cli wireguard {status|import-file <path>|enable|disable}".into()),
+        _ => {
+            Err("Usage: cli wireguard {status|import-file <path> [--system]|enable|disable}".into())
+        }
     }
 }
 
@@ -198,8 +216,124 @@ fn status_with_observation(app: &App, observed: Option<bool>) -> Result<Value, S
         // uncertainty, cannot be reported as this profile being effective.
         _ => None,
     };
-    Ok(json!({"configured":profile.is_some(),"enabled":enabled,
-        "source":source,"materialized":materialized,"effective":effective}))
+    let system = profile
+        .as_ref()
+        .is_some_and(|p| p["endpoint"]["system"] == true);
+    let return_route = observe_return_route(app, observed);
+    Ok(json!({
+        "configured": profile.is_some(),
+        "enabled": enabled,
+        "source": source,
+        "materialized": materialized,
+        "effective": effective,
+        "system": system,
+        "return_route": return_route,
+    }))
+}
+
+fn config_has_system_wireguard(config: &Value) -> bool {
+    config["endpoints"].as_array().is_some_and(|endpoints| {
+        endpoints
+            .iter()
+            .any(|ep| ep["type"] == "wireguard" && ep["system"] == true)
+    })
+}
+
+fn ip_rule_contains(family: &str, prio: &str, addr: &str, table: &str) -> Option<bool> {
+    let ip_bin = if Path::new("/system/bin/ip").is_file() {
+        "/system/bin/ip"
+    } else {
+        "ip"
+    };
+    let flag = match family {
+        "4" => "-4",
+        "6" => "-6",
+        _ => return None,
+    };
+    let out = std::process::Command::new(ip_bin)
+        .args([flag, "rule", "show"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let prio_prefix = format!("{prio}:");
+    let bare = addr.split('/').next().unwrap_or(addr);
+    for line in text.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.first().copied() != Some(prio_prefix.as_str()) {
+            continue;
+        }
+        let mut from_ok = false;
+        let mut table_ok = false;
+        for pair in tokens.windows(2) {
+            if pair[0] == "from" && (pair[1] == addr || pair[1] == bare) {
+                from_ok = true;
+            }
+            if pair[0] == "lookup" && pair[1] == table {
+                table_ok = true;
+            }
+        }
+        if from_ok && table_ok {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+fn observe_return_route(app: &App, observed: Option<bool>) -> &'static str {
+    let has_system_wg = read_config(app)
+        .ok()
+        .flatten()
+        .is_some_and(|c| config_has_system_wireguard(&c));
+    if !has_system_wg {
+        return "not_applicable";
+    }
+    if matches!(observed, Some(false)) {
+        return "not_applicable";
+    }
+    let Ok(Some(text)) = read_module_text_bounded(app, Path::new(RETURN_RULES), 16 * 1024) else {
+        return if observed.is_none() {
+            "unknown"
+        } else {
+            "missing"
+        };
+    };
+    let mut entries = 0usize;
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split('|').collect();
+        if parts.len() != 4 {
+            continue;
+        }
+        entries += 1;
+        match ip_rule_contains(parts[0], parts[1], parts[2], parts[3]) {
+            Some(true) => {}
+            Some(false) => return "missing",
+            None => return "unknown",
+        }
+    }
+    if entries > 0 {
+        "ready"
+    } else {
+        "missing"
+    }
+}
+
+pub(crate) fn reconcile_return_routes_if_needed(app: &App) {
+    let has_system_wg = read_config(app)
+        .ok()
+        .flatten()
+        .is_some_and(|c| config_has_system_wireguard(&c));
+    let has_state = app.moddir.join(RETURN_RULES).exists();
+    if !has_system_wg && !has_state {
+        return;
+    }
+    let _ = crate::process::run_magicnet_function_quiet(
+        app,
+        "magicnet_wireguard_return_routes_sync",
+        std::time::Duration::from_secs(10),
+    );
 }
 
 // Caller owns config_apply_lock for the complete activation. Snapshot the
@@ -390,7 +524,12 @@ fn endpoint(raw: &str) -> Result<(&str, u16), String> {
             .ok_or_else(invalid)?,
     ))
 }
+#[cfg(test)]
 fn parse(text: &str) -> Result<Value, String> {
+    parse_with_options(text, false)
+}
+
+fn parse_with_options(text: &str, system: bool) -> Result<Value, String> {
     if text.len() as u64 > LIMIT || text.contains('\0') {
         return Err("WireGuard configuration is too large or invalid.".into());
     }
@@ -447,22 +586,19 @@ fn parse(text: &str) -> Result<Value, String> {
     }
     let addresses = csv(required(&iface, "address")?);
     let allowed = csv(required(&peer, "allowedips")?);
-    if addresses.len() > 16
-        || allowed.len() > 2
+    if addresses.is_empty()
+        || allowed.is_empty()
+        || addresses.len() > 16
+        || allowed.len() > 64
         || !addresses.iter().chain(allowed.iter()).all(|s| cidr(s))
     {
         return Err("Invalid WireGuard address or allowed IP prefix.".into());
     }
-    // A MagicNet outbound is a full proxy, not a wg-quick route table. Reject split-tunnel peer rules rather than silently expanding them.
-    if !allowed.contains(&"0.0.0.0/0") || allowed.iter().any(|v| *v != "0.0.0.0/0" && *v != "::/0")
-    {
-        return Err(
-            "This import requires full-tunnel AllowedIPs (0.0.0.0/0, optionally ::/0).".into(),
-        );
-    }
-    if !addresses.iter().any(|s| s.contains('.'))
-        || allowed.contains(&"::/0") != addresses.iter().any(|s| s.contains(':'))
-    {
+    let has_v4_allowed = allowed.iter().any(|s| s.contains('.'));
+    let has_v6_allowed = allowed.iter().any(|s| s.contains(':'));
+    let has_v4_addr = addresses.iter().any(|s| s.contains('.'));
+    let has_v6_addr = addresses.iter().any(|s| s.contains(':'));
+    if (has_v4_allowed && !has_v4_addr) || (has_v6_allowed && !has_v6_addr) {
         return Err("WireGuard interface addresses must cover each allowed IP family.".into());
     }
     let dns = iface.get("dns").map(|s| csv(s)).unwrap_or_default();
@@ -487,9 +623,29 @@ fn parse(text: &str) -> Result<Value, String> {
         }
         p["reserved"] = json!(bytes);
     }
-    Ok(
-        json!({"enabled":false,"standalone":false,"dns":dns,"endpoint":{"type":"wireguard","tag":TAG,"system":false,"mtu":number(&iface,"mtu",1280,1280,65535)?,"address":addresses,"private_key":key(required(&iface,"privatekey")?)?,"peers":[p]}}),
-    )
+    let mut ep = json!({
+        "type": "wireguard",
+        "tag": TAG,
+        "system": system,
+        "mtu": number(&iface, "mtu", 1280, 1280, 65535)?,
+        "address": addresses,
+        "private_key": key(required(&iface, "privatekey")?)?,
+        "peers": [p],
+    });
+    if system {
+        ep["name"] = json!("wg-magicnet");
+    }
+    let is_full_tunnel = allowed.iter().any(|v| *v == "0.0.0.0/0" || *v == "::/0");
+    let mut profile = json!({
+        "enabled": false,
+        "standalone": false,
+        "dns": dns,
+        "endpoint": ep,
+    });
+    if !is_full_tunnel {
+        profile["route_cidrs"] = json!(allowed);
+    }
+    Ok(profile)
 }
 
 #[cfg(test)]
@@ -606,6 +762,48 @@ mod tests {
         assert_eq!(provider["source"], "provider");
         assert_eq!(provider["enabled"], true);
         assert!(provider["effective"].is_null());
+    }
+
+    #[test]
+    fn split_tunnel_and_system_mode_parse_and_import() {
+        let k = STANDARD.encode([9u8; 32]);
+        let split_conf = format!(
+            "[Interface]\nPrivateKey = {k}\nAddress = 10.8.0.2/32\nMTU = 1420\n[Peer]\nPublicKey = {k}\nEndpoint = wg.example.com:51820\nAllowedIPs = 10.8.0.0/24, 192.168.32.0/24\nPersistentKeepalive = 25\n"
+        );
+        let p = parse_with_options(&split_conf, true).unwrap();
+        assert_eq!(p["endpoint"]["system"], true);
+        assert_eq!(p["endpoint"]["name"], "wg-magicnet");
+        assert_eq!(p["route_cidrs"], json!(["10.8.0.0/24", "192.168.32.0/24"]));
+        // Full tunnel does not emit route_cidrs
+        let full = parse_with_options(&fixture(), false).unwrap();
+        assert_eq!(full["endpoint"]["system"], false);
+        assert!(full.get("route_cidrs").is_none());
+        // Family mismatch (IPv6 AllowedIPs without IPv6 Address) is rejected
+        let bad_family = format!(
+            "[Interface]\nPrivateKey = {k}\nAddress = 10.8.0.2/32\n[Peer]\nPublicKey = {k}\nEndpoint = wg.example.com:51820\nAllowedIPs = 10.8.0.0/24, fd00::/64\n"
+        );
+        assert!(parse_with_options(&bad_family, false).is_err());
+
+        // CLI import-file with --system flag
+        let app = crate::test_support::temp_app();
+        std::fs::create_dir_all(app.moddir.join(".config/magicnet")).unwrap();
+        let conf = app.moddir.join("home.conf");
+        std::fs::write(&conf, &split_conf).unwrap();
+        command(
+            &app,
+            &[
+                "import-file".to_owned(),
+                "--system".to_owned(),
+                conf.to_str().unwrap().to_owned(),
+            ],
+        )
+        .unwrap();
+        let saved = read_profile(&app).unwrap().unwrap();
+        assert_eq!(saved["endpoint"]["system"], true);
+        assert_eq!(
+            saved["route_cidrs"],
+            json!(["10.8.0.0/24", "192.168.32.0/24"])
+        );
     }
 
     #[test]
@@ -754,7 +952,7 @@ mod tests {
             good.clone() + "\n[Peer]\n",
             good.replace("MTU = 1420", "PostUp = SECRET"),
             good.replace("MTU = 1420", "MTU = 1420\nMTU = 1420"),
-            good.replace("0.0.0.0/0, ::/0", "10.0.0.0/8"),
+            good.replace("0.0.0.0/0, ::/0", "10.0.0.0/33"),
             good.replace("51820", "0"),
             good.replace("10.1.2.3/32", "10.1.2.3/33"),
             good.replace("DNS = 10.1.2.1", "DNS = SECRET"),

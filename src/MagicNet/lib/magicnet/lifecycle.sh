@@ -437,6 +437,17 @@ magicnet_lifecycle_after_start() (
     magicnet_kernel_route_state_capture || _rc=$?
     magicnet_kernel_route_report_result "$_rc" || _rc=2
     [ "$_rc" -eq 0 ] || magicnet_warn "Route ownership is unverified; recovery evidence was retained."
+    if command -v magicnet_wireguard_return_routes_sync >/dev/null 2>&1; then
+        _wg_attempt=0
+        while [ "$_wg_attempt" -lt 10 ]; do
+            magicnet_wireguard_return_routes_sync
+            _wg_rc=$?
+            [ "$_wg_rc" -eq 1 ] || break
+            _wg_attempt=$((_wg_attempt + 1))
+            sleep 0.2 2>/dev/null || sleep 1
+        done
+        unset _wg_attempt _wg_rc
+    fi
     magicnet_refresh_status || magicnet_warn "Failed to synchronize the module description after core start."
     return "$_rc"
 )
@@ -458,6 +469,9 @@ magicnet_lifecycle_after_stop() (
     # crashed/failed start may leave DNS capture even without a live core.
     magicnet_disable_dns_capture || _rc=2
     magicnet_disable_dns_leak_guard || _rc=2
+    if command -v magicnet_wireguard_return_routes_cleanup >/dev/null 2>&1; then
+        magicnet_wireguard_return_routes_cleanup || _rc=2
+    fi
     # Restoring offload belongs to service stop too, not just hotspot disable.
     # Keep the user's persisted hotspot selection; replay re-enables it on start.
     if magicnet_kernel_route_cleanup_after_stop; then

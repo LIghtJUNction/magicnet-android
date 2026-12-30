@@ -13,8 +13,11 @@ const { runPrivateCli, runMachineCli, stagePrivatePayload, removePrivatePayload,
 const { withAction, isRunning } = useActionLock();
 const raw = ref("");
 const paste = ref(false);
+const systemMode = ref(false);
 const configured = ref(false);
 const enabled = ref(false);
+const systemConfigured = ref(false);
+const returnRoute = ref<"ready" | "missing" | "not_applicable" | "unknown">("not_applicable");
 const known = ref(false);
 const supported = ref(false);
 const source = ref<"magicnet" | "provider" | null>(null);
@@ -36,6 +39,12 @@ const statusLabel = computed(() => {
   if (effective.value === false) return t("已启用配置；当前核心尚未加载该节点。");
   return t("已启用配置；运行状态待确认。");
 });
+const returnRouteLabel = computed(() => {
+  if (!known.value || returnRoute.value === "not_applicable") return "";
+  if (returnRoute.value === "ready") return t("系统接口回程策略路由已就绪。");
+  if (returnRoute.value === "missing") return t("系统接口回程策略路由未就绪。");
+  return t("系统接口回程策略路由待确认。");
+});
 async function refresh() {
   known.value = false;
   if (!supported.value) {
@@ -54,6 +63,10 @@ async function refresh() {
   enabled.value = data.enabled;
   source.value = data.source;
   effective.value = data.effective;
+  systemConfigured.value = data.system === true;
+  returnRoute.value = data.return_route === "ready" || data.return_route === "missing" || data.return_route === "unknown"
+    ? data.return_route
+    : "not_applicable";
   known.value = true;
 }
 onMounted(refresh);
@@ -72,8 +85,9 @@ async function save() {
     const staged = await stagePrivatePayload("tmp", "webui-wireguard-" + crypto.getRandomValues(new Uint32Array(2)).join("-") + ".conf", raw.value, "WireGuard");
     if (!staged) { message.value = t("安全临时数据写入失败，导入未开始。"); return; }
     try {
-      const r = await runPrivateCli("wireguard import-file " + shellQuote(staged.path), "WireGuard", redactedCliPreview("wireguard import-file [private-payload]"));
-      message.value = r.ok ? t("已保存 WireGuard 配置，等待启用。") : t("导入失败：检查密钥、地址、Endpoint 和 AllowedIPs，仅支持单对端全隧道配置。");
+      const cmd = (systemMode.value ? "wireguard import-file --system " : "wireguard import-file ") + shellQuote(staged.path);
+      const r = await runPrivateCli(cmd, "WireGuard", redactedCliPreview("wireguard import-file [private-payload]"));
+      message.value = r.ok ? t("已保存 WireGuard 配置，等待启用。") : t("导入失败：检查密钥、地址、Endpoint 和 AllowedIPs，仅支持单对端配置。");
       if (r.ok) { raw.value = ""; paste.value = false; }
       await refresh();
     } finally {
@@ -102,10 +116,15 @@ async function toggle(next: boolean) {
   <Card class="grid gap-3">
     <p class="text-sm leading-6 text-[var(--mn-ink-muted)]">{{ t("从服务商获取标准 WireGuard .conf（如 NordVPN），选择文件即可。配置仅保存在本机，导入不会启动连接。DNS 沿用 MagicNet 设置。") }}</p>
     <p class="text-sm" aria-live="polite">{{ statusLabel }}</p>
+    <p v-if="returnRouteLabel" class="text-xs text-[var(--mn-ink-muted)]" aria-live="polite">{{ returnRouteLabel }}</p>
     <div v-if="canModify && !enabled" class="grid gap-2">
       <label class="grid gap-1 text-sm">
         {{ t("选择 WireGuard 文件") }}
         <input type="file" accept=".conf,text/plain" class="w-full min-w-0" @change="choose" />
+      </label>
+      <label class="flex items-center gap-2 text-sm">
+        <input v-model="systemMode" type="checkbox" />
+        <span>{{ t("使用系统内核接口（支持对端回连与自动回程路由）") }}</span>
       </label>
       <Button variant="ghost" @click="paste = !paste">{{ t("手动粘贴配置") }}</Button>
       <Textarea v-if="paste" v-model="raw" autocomplete="off" autocorrect="off" spellcheck="false" class="min-h-32 font-mono text-xs" placeholder="[Interface]..." />

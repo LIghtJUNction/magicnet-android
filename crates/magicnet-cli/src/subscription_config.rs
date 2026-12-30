@@ -154,24 +154,34 @@ fn map_inbounds(value: &mut Value, original: &HashSet<String>) -> Result<(), Str
 }
 
 fn prepare(mut source: Value, current: &Value) -> Result<Value, String> {
+    let has_valid_outbounds_shape = source["outbounds"].as_array().is_some_and(|outbounds| {
+        !outbounds.is_empty() && outbounds.len() <= 16384 && outbounds.iter().all(Value::is_object)
+    });
+    let has_proxy_outbound = source["outbounds"].as_array().is_some_and(|outbounds| {
+        outbounds.iter().any(|outbound| {
+            outbound["server"].as_str().is_some_and(|s| !s.is_empty())
+                && outbound["type"].as_str().is_some_and(|kind| {
+                    !kind.is_empty()
+                        && !matches!(kind, "direct" | "selector" | "urltest" | "block" | "dns")
+                })
+        })
+    });
+    let has_valid_endpoint = source["endpoints"].as_array().is_some_and(|endpoints| {
+        !endpoints.is_empty()
+            && endpoints.len() <= 1024
+            && endpoints.iter().all(Value::is_object)
+            && endpoints.iter().any(|endpoint| {
+                endpoint["type"]
+                    .as_str()
+                    .is_some_and(|kind| !kind.is_empty())
+                    && endpoint["tag"].as_str().is_some_and(|tag| !tag.is_empty())
+            })
+    });
     if !source.is_object()
         || !source["dns"].is_object()
         || !source["route"].is_object()
-        || !source["outbounds"].as_array().is_some_and(|outbounds| {
-            !outbounds.is_empty()
-                && outbounds.len() <= 16384
-                && outbounds.iter().all(Value::is_object)
-                && outbounds.iter().any(|outbound| {
-                    outbound["server"].as_str().is_some_and(|s| !s.is_empty())
-                        && outbound["type"].as_str().is_some_and(|kind| {
-                            !kind.is_empty()
-                                && !matches!(
-                                    kind,
-                                    "direct" | "selector" | "urltest" | "block" | "dns"
-                                )
-                        })
-                })
-        })
+        || !has_valid_outbounds_shape
+        || (!has_proxy_outbound && !has_valid_endpoint)
     {
         return Err("Provider mode requires one complete sing-box JSON configuration with DNS, routing and nodes. Use MagicNet configuration for node-only or Clash subscriptions.".into());
     }
@@ -575,5 +585,47 @@ mod tests {
             result["route"]["rules"][0]["rules"][1]["domain_suffix"],
             json!(["private.invalid"])
         );
+    }
+}
+
+#[cfg(test)]
+mod endpoint_only_tests {
+    use super::*;
+
+    #[test]
+    fn provider_accepts_endpoint_only_wireguard_config_and_rejects_direct_only() {
+        let current = json!({
+            "inbounds": [{"type": "tun", "tag": "tun-in"}],
+            "experimental": {"clash_api": {"external_controller": "127.0.0.1:9090"}},
+            "dns": {"servers": []},
+            "outbounds": [{"type": "direct", "tag": "direct"}],
+            "route": {"final": "direct"}
+        });
+        let wg_only = json!({
+            "dns": {"servers": [{"tag": "local", "type": "local"}], "final": "local"},
+            "endpoints": [{
+                "type": "wireguard",
+                "tag": "wg-home",
+                "system": true,
+                "name": "wghome",
+                "address": ["10.8.0.2/32"],
+                "private_key": "fixture-only",
+                "peers": [{"address": "2001:db8::1", "port": 51820, "public_key": "fixture-only", "allowed_ips": ["10.8.0.0/24", "192.168.32.0/24"]}]
+            }],
+            "outbounds": [{"type": "direct", "tag": "direct"}],
+            "route": {
+                "final": "direct",
+                "rules": [{"ip_cidr": ["10.8.0.0/24", "192.168.32.0/24"], "outbound": "wg-home"}]
+            }
+        });
+        let prepared = prepare(wg_only, &current).expect("endpoint-only provider config must pass");
+        assert_eq!(prepared["endpoints"][0]["tag"], "wg-home");
+
+        let direct_only = json!({
+            "dns": {"servers": [{"tag": "local", "type": "local"}], "final": "local"},
+            "outbounds": [{"type": "direct", "tag": "direct"}],
+            "route": {"final": "direct"}
+        });
+        assert!(prepare(direct_only, &current).is_err());
     }
 }

@@ -170,6 +170,7 @@ magicnet_refresh_install_config() (
     fi
     _refresh_cached="${MODDIR}/.state/sing-box/subscription-work/outbounds.json"
     _refresh_restored=0
+    _refresh_preserved_standalone=0
     if [ "$_refresh_policy" = provider ]; then
         # The source choice is not an instruction to replace committed policy.
         # Preserve the validated provider generation across module upgrades.
@@ -208,8 +209,15 @@ magicnet_refresh_install_config() (
         done
     fi
     if [ "$_refresh_restored" = 0 ] && [ -f "${MODDIR}/.config/sing-box/standalone-config" ]; then
-        error "Cannot migrate standalone nodes to the new template; the previous config was not replaced."
-        return 1
+        if [ -f "$_refresh_previous" ] && [ ! -L "$_refresh_previous" ] &&
+            jq -e 'type == "object" and (.endpoints | type == "array" and length > 0) and any(.endpoints[]; type == "object" and (.type | type == "string" and length > 0))' "$_refresh_previous" >/dev/null 2>&1; then
+            cp "$_refresh_previous" "$_refresh_candidate" || return 1
+            _refresh_restored=1
+            _refresh_preserved_standalone=1
+        else
+            error "Cannot migrate standalone nodes to the new template; the previous config was not replaced."
+            return 1
+        fi
     fi
 
     # Validate even when there were no saved nodes to import. A nonempty ZIP
@@ -239,11 +247,17 @@ magicnet_refresh_install_config() (
         printf 'install-%s-%s\n' "$(date +%s)" "$$" >"${_refresh_generation_dir}/full-base-generation.install.$$" &&
             mv -f "${_refresh_generation_dir}/full-base-generation.install.$$" "${_refresh_generation_dir}/full-base-generation" || return 1
     fi
-    # The full file now belongs to the new managed template, not a stale import.
-    rm -f "${MODDIR}/.config/sing-box/standalone-config" \
-        "${_refresh_config}.update" || return 1
+    # The full file now belongs to the new managed template unless we preserved an endpoint-only standalone config.
+    if [ "$_refresh_preserved_standalone" = 1 ]; then
+        rm -f "${_refresh_config}.update" || return 1
+    else
+        rm -f "${MODDIR}/.config/sing-box/standalone-config" \
+            "${_refresh_config}.update" || return 1
+    fi
     if [ "$_refresh_policy" = provider ]; then
         info "Preserved the provider configuration and installed the new MagicNet fallback template."
+    elif [ "$_refresh_preserved_standalone" = 1 ]; then
+        info "Preserved the endpoint-only standalone sing-box configuration and installed the new MagicNet fallback template."
     elif [ "$_refresh_restored" = 1 ]; then
         info "Rebuilt the complete sing-box config from the new template with saved subscription nodes."
     else

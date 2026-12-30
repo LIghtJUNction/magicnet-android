@@ -139,9 +139,15 @@ ln -s "$TMP/before" "$CONFIG.pre-upgrade"
 expect_failure
 cmp "$CONFIG" "$TMP/before"
 rm "$CONFIG.pre-upgrade"
-# Unsupported standalone configurations fail instead of silently losing access.
-printf '{"outbounds":[]}\n' >"$PREVIOUS"
+# Endpoint-only standalone configurations (e.g. WireGuard endpoint) are preserved across upgrades.
+printf '{"endpoints":[{"type":"wireguard","tag":"wg-home","system":true,"name":"wghome","address":["10.8.0.2/32"]}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}\n' >"$PREVIOUS"
 rm "$CACHE"
+run_refresh
+jq -e 'any(.endpoints[]; .tag == "wg-home" and .type == "wireguard")' "$CONFIG" >/dev/null
+[[ -f "$MARKER" ]]
+cp "$CONFIG" "$TMP/before"
+# Unsupported standalone configurations without nodes or endpoints fail instead of silently losing access.
+printf '{"outbounds":[]}\n' >"$PREVIOUS"
 expect_failure
 cmp "$CONFIG" "$TMP/before"
 no_temporary_files

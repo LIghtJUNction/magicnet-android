@@ -738,6 +738,9 @@ fn tick_mode(app: &App, manual: bool) -> Result<(), String> {
         let _ = crate::network_access::automatic::tick(app, &clock, || {
             !disabled(app) && live(app).is_ok_and(|running| running)
         });
+        if !disabled(app) && live(app).is_ok_and(|running| running) {
+            crate::wireguard::reconcile_return_routes_if_needed(app);
+        }
     }
     let mut state = State::read(app, &clock);
     let request_generation = requests::generation(app, &clock)?;

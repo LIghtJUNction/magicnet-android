@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, mkdirSync, symlinkSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -114,7 +114,8 @@ try {
     magicnet_cmd_exists() { return 1; }
     magicnet_singbox_restore_last_good() { return 1; }
     magicnet_log() { :; }
-    magicnet_any_subscription_ready && magicnet_prepare_singbox_nodes_unlocked
+    magicnet_singbox_api_has_nodes() { return 1; }
+    magicnet_any_subscription_ready && magicnet_prepare_singbox_nodes_unlocked && magicnet_singbox_running_has_nodes
   `,env:{...process.env,MODDIR:root},encoding:"utf8",timeout:5000});
   writeFileSync(file,JSON.stringify(standalone));
   writeFileSync(pfile,JSON.stringify(standaloneProfile));
@@ -132,5 +133,93 @@ try {
   assert.notEqual(gate().status,0);
   assert.equal(apply().status,0);
   assert.deepEqual(JSON.parse(readFileSync(file,"utf8")),standalone);
+
+
+  // Split-tunnel route_cidrs must be inserted before ip_is_private and removed on disable.
+  const splitBase = {
+    outbounds:[{tag:"proxy",type:"selector",outbounds:["direct"]},{tag:"direct",type:"direct"}],
+    route:{final:"proxy",rules:[{action:"sniff"},{ip_is_private:true,outbound:"direct"}]},
+    dns:{final:"remote"}
+  };
+  const splitProfile = {
+    enabled:true, standalone:false, route_cidrs:["10.8.0.0/24","192.168.32.0/24"],
+    endpoint:{tag:"wireguard-import",type:"wireguard",system:true,name:"wg-magicnet",
+      private_key:"fixture-only",address:["10.8.0.2/32"],
+      peers:[{address:"192.0.2.1",port:51820,allowed_ips:["10.8.0.0/24","192.168.32.0/24"]}]}
+  };
+  writeFileSync(file, JSON.stringify(splitBase));
+  writeFileSync(pfile, JSON.stringify(splitProfile));
+  assert.equal(apply().status, 0);
+  const splitActive = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(splitActive.route.rules, [
+    {action:"sniff"},
+    {ip_cidr:["10.8.0.0/24","192.168.32.0/24"],outbound:"wireguard-import"},
+    {ip_is_private:true,outbound:"direct"}
+  ]);
+  writeFileSync(pfile, JSON.stringify({...splitProfile, enabled:false}));
+  assert.equal(apply().status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).route.rules, splitBase.route.rules);
+
+  // System WireGuard return-path policy routing: sync, table ID rotation on network switch, and cleanup.
+  const wgSysConfig = {
+    endpoints:[{tag:"wg-home",type:"wireguard",system:true,name:"wghome",address:["10.8.0.2/32"]}],
+    outbounds:[{tag:"direct",type:"direct"}],
+    route:{final:"direct"}
+  };
+  writeFileSync(file, JSON.stringify(wgSysConfig));
+  const fakeIpDir = join(root, "fake-ip");
+  mkdirSync(fakeIpDir, {recursive:true});
+  const rulesDb = join(root, "rules4.db");
+  const tableFile = join(root, "wghome.table");
+  writeFileSync(rulesDb, "0:\tfrom all lookup local\n");
+  writeFileSync(tableFile, "440269243\n");
+  writeFileSync(join(fakeIpDir, "ip"), `#!/bin/sh
+if [ "$1" = "-4" ] || [ "$1" = "-6" ]; then fam="$1"; shift; else fam="-4"; fi
+if [ "$1" = "route" ] && [ "$2" = "show" ]; then
+  tbl=$(cat "${tableFile}")
+  if [ "$fam" = "-4" ] && [ -n "$tbl" ]; then
+    echo "10.8.0.0/24 dev wghome table $tbl"
+    echo "192.168.32.0/24 dev wghome table $tbl"
+  fi
+  exit 0
+fi
+if [ "$1" = "rule" ] && [ "$2" = "show" ]; then
+  [ "$fam" = "-4" ] && cat "${rulesDb}"
+  exit 0
+fi
+if [ "$1" = "rule" ] && [ "$2" = "add" ]; then
+  # priority P from ADDR lookup TBL
+  echo "$4:	from $6 lookup $8" >> "${rulesDb}"
+  exit 0
+fi
+if [ "$1" = "rule" ] && [ "$2" = "del" ]; then
+  grep -v -F "$4:	from $6 lookup $8" "${rulesDb}" > "${rulesDb}.tmp" || true
+  mv "${rulesDb}.tmp" "${rulesDb}"
+  exit 0
+fi
+exit 0
+`, {mode:0o755});
+  const runWgRoutes = (fn) => spawnSync("sh", ["-s"], {
+    input: bootstrap + "\n" + shell + "\n" + fn + "\n",
+    env: {...process.env, MODDIR: root, PATH: fakeIpDir + ":" + process.env.PATH},
+    encoding: "utf8",
+    timeout: 5000
+  });
+  let rr = runWgRoutes("magicnet_wireguard_return_routes_sync");
+  assert.equal(rr.status, 0, rr.stderr);
+  assert.match(readFileSync(rulesDb, "utf8"), /8995:	from 10\.8\.0\.2\/32 lookup 440269243/);
+  assert.equal(readFileSync(join(root, ".state", "wireguard-return-rules"), "utf8").trim(), "4|8995|10.8.0.2/32|440269243");
+  // Simulate network switch causing sing-box to recreate wghome with a new table ID.
+  writeFileSync(tableFile, "1939188722\n");
+  rr = runWgRoutes("magicnet_wireguard_return_routes_sync");
+  assert.equal(rr.status, 0, rr.stderr);
+  const rotatedRules = readFileSync(rulesDb, "utf8");
+  assert.doesNotMatch(rotatedRules, /lookup 440269243/);
+  assert.match(rotatedRules, /8995:	from 10\.8\.0\.2\/32 lookup 1939188722/);
+  // Cleanup on core stop removes rule and state file.
+  rr = runWgRoutes("magicnet_wireguard_return_routes_cleanup");
+  assert.equal(rr.status, 0, rr.stderr);
+  assert.doesNotMatch(readFileSync(rulesDb, "utf8"), /lookup 1939188722/);
+  assert.equal(existsSync(join(root, ".state", "wireguard-return-rules")), false);
 
 } finally { rmSync(root,{recursive:true,force:true}); }

@@ -33,10 +33,14 @@ magicnet_singbox_config_has_nodes() {
     # Provider groups need not use MagicNet's managed names. This is only a
     # node-presence test; the locked sing-box check validates actual protocols.
     if [ "$_node_source" = provider ]; then
-        "$_node_jq" -e 'any(.outbounds[]?;
+        "$_node_jq" -e '(any(.outbounds[]?;
           (.server | type == "string" and length > 0)
           and (.type | type == "string" and length > 0)
-          and (.type | IN("direct","selector","urltest","block","dns") | not))' \
+          and (.type | IN("direct","selector","urltest","block","dns") | not)))
+          or (any(.endpoints[]?;
+          type == "object"
+          and (.type | type == "string" and length > 0)
+          and (.tag | type == "string" and length > 0)))' \
           "$_config" >/dev/null 2>&1
     else
         # Parse outbound objects, not an arbitrary occurrence in a long JSON

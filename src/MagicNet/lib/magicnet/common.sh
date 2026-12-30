@@ -322,6 +322,7 @@ magicnet_with_sub_config_lock() {
 magicnet_singbox_running_has_nodes() {
     magicnet_singbox_standalone_config_ready ||
         magicnet_singbox_config_has_nodes ||
+        { command -v magicnet_wireguard_standalone_ready >/dev/null 2>&1 && magicnet_wireguard_standalone_ready; } ||
         magicnet_singbox_api_has_nodes
 }
 
